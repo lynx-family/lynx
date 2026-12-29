@@ -4,6 +4,7 @@
 #ifndef CORE_RENDERER_DOM_FIBER_ELEMENT_TEMPLATE_INSTANCE_H_
 #define CORE_RENDERER_DOM_FIBER_ELEMENT_TEMPLATE_INSTANCE_H_
 
+#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <limits>
@@ -132,6 +133,8 @@ class ElementTemplateInstance
                                        const lepus::Value& ref_node);
   virtual void RemoveNodeFromChildSlot(uint32_t slot_index,
                                        const lepus::Value& child);
+  bool ReplaceChildSlot(uint32_t slot_index, const lepus::Value& next_children);
+  bool IsListTemplate() const;
   bool HasPendingChildMounts() const;
   FlushPendingChildMountsResult FlushPendingChildMounts(Element* flush_root);
   // Checks whether the materialized root is in the flush subtree without
@@ -229,8 +232,25 @@ class ElementTemplateInstance
    * Cross-instance reuse is currently unsupported if either logical subtree
    * contains a List ET.
    */
+  static bool CanTransferPhysicalTree(
+      const ElementTemplateInstance& before_instance,
+      const ElementTemplateInstance& after_instance,
+      const Element* expected_mount_parent);
   static bool HydrateImpl(ElementTemplateInstance& before_instance,
-                          ElementTemplateInstance& after_instance);
+                          ElementTemplateInstance& after_instance,
+                          bool defer_compiled_inserts = false);
+  static std::optional<SlotChildrenDiffResult>
+  ReconcileMaterializedSlotChildren(
+      ElementTemplateInstance& after_instance, uint32_t slot_index,
+      const ElementSlotMountPoint* mount_point,
+      const base::Vector<fml::RefPtr<ElementTemplateInstance>>& before_children,
+      const base::Vector<fml::RefPtr<ElementTemplateInstance>>& after_children,
+      bool defer_compiled_inserts);
+  static void ApplyReconciledSlotDiff(
+      ElementTemplateInstance& after_instance, uint32_t slot_index,
+      const ElementSlotMountPoint* mount_point,
+      const base::Vector<fml::RefPtr<ElementTemplateInstance>>& before_children,
+      const SlotChildrenDiffResult& diff_result, bool defer_compiled_inserts);
   bool ContainsListTemplate() const;
   void ResetMaterializedElements();
   void ResetOwnMaterializedElements();
@@ -256,6 +276,7 @@ class ElementTemplateInstance
   bool materialization_requested_{false};
   base::OnceTaskRefptr<GeneratedElementsResult> create_element_tree_task_{
       nullptr};
+  std::shared_ptr<std::atomic<bool>> create_element_tree_task_cancelled_;
   fml::RefPtr<Element> result_{nullptr};
   base::Vector<fml::RefPtr<Element>> attribute_slot_targets_;
   base::Vector<fml::RefPtr<Element>> event_attribute_slot_targets_;

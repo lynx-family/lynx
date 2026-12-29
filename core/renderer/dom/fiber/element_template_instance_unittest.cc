@@ -4845,6 +4845,480 @@ TEST_P(ElementTemplateInstanceTest,
   }
 }
 
+TEST_P(ElementTemplateInstanceTest,
+       PAPIReplaceSlotChildrenReusesCompatibleSubtreesAndClearsOldBindings) {
+  auto runtime = CreatePAPIRuntime();
+  auto* ctx = runtime::MTSRuntime::ToQuickContext(runtime.get());
+  auto& templates = tasm->template_entries_[DEFAULT_ENTRY_NAME]
+                        ->template_bundle_.element_template_infos_;
+
+  auto card_info = std::make_shared<ElementTemplateInfo>();
+  card_info->exist_ = true;
+  ElementInfo card_root;
+  card_root.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_VIEW;
+  card_root.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC, base::String("data-label"),
+                    lepus::Value(), 0}});
+  ElementInfo child_slot;
+  child_slot.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_SLOT;
+  child_slot.slot_index_ = 0;
+  card_root.children_.emplace_back(std::move(child_slot));
+  card_info->elements_.emplace_back(std::move(card_root));
+  templates["replace_card"] = std::move(card_info);
+
+  auto leaf_info = std::make_shared<ElementTemplateInfo>();
+  leaf_info->exist_ = true;
+  ElementInfo leaf_root;
+  leaf_root.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_TEXT;
+  leaf_root.attributes_ = std::make_shared<const TemplateAttributes>(
+      TemplateAttributes{Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC,
+                                   base::String("text"), lepus::Value(), 0}});
+  leaf_info->elements_.emplace_back(std::move(leaf_root));
+  templates["replace_leaf"] = std::move(leaf_info);
+
+  auto make_compiled = [&](const char* key, const char* attr,
+                           const lepus::Value& child_slots, int uid) {
+    auto attrs = lepus::CArray::Create();
+    attrs->emplace_back(lepus::Value(attr));
+    lepus::Value args[] = {lepus::Value(key), lepus::Value(),
+                           lepus::Value(attrs), child_slots, lepus::Value(uid)};
+    return RendererFunctions::FiberCreateElementTemplate(ctx, args, 5);
+  };
+
+  lepus::Value page_args[] = {lepus::Value("page"), lepus::Value(),
+                              lepus::Value(), lepus::Value(0)};
+  auto page_val =
+      RendererFunctions::FiberCreateTypedElementTemplate(ctx, page_args, 4);
+  auto page =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(page_val);
+  ASSERT_NE(page, nullptr);
+  auto page_root = page->PeekMaterializedRoot();
+  ASSERT_NE(page_root, nullptr);
+
+  auto old_leaf_val =
+      make_compiled("replace_leaf", "before-leaf", lepus::Value(), -2);
+  auto old_slot0 = lepus::CArray::Create();
+  old_slot0->emplace_back(old_leaf_val);
+  auto old_slots = lepus::CArray::Create();
+  old_slots->emplace_back(lepus::Value(old_slot0));
+  auto old_card_val =
+      make_compiled("replace_card", "before-card", lepus::Value(old_slots), -1);
+  auto old_card = ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+      old_card_val);
+  auto old_leaf = ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+      old_leaf_val);
+
+  lepus::Value insert_args[] = {page_val, lepus::Value(0), old_card_val};
+  RendererFunctions::FiberInsertNodeToElementTemplate(ctx, insert_args, 3);
+  auto options = std::make_shared<PipelineOptions>();
+  manager->OnPatchFinish(options, page_root.get());
+
+  auto old_card_el = old_card->PeekMaterializedRoot();
+  auto old_leaf_el = old_leaf->PeekMaterializedRoot();
+  ASSERT_NE(old_card_el, nullptr);
+  ASSERT_NE(old_leaf_el, nullptr);
+  const int32_t card_impl_id = old_card_el->impl_id();
+  const int32_t leaf_impl_id = old_leaf_el->impl_id();
+
+  auto new_leaf_val =
+      make_compiled("replace_leaf", "after-leaf", lepus::Value(), -4);
+  auto new_slot0 = lepus::CArray::Create();
+  new_slot0->emplace_back(new_leaf_val);
+  auto new_slots = lepus::CArray::Create();
+  new_slots->emplace_back(lepus::Value(new_slot0));
+  auto new_card_val =
+      make_compiled("replace_card", "after-card", lepus::Value(new_slots), -3);
+  auto new_card = ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+      new_card_val);
+  auto new_leaf = ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+      new_leaf_val);
+
+  auto next_roots = lepus::CArray::Create();
+  next_roots->emplace_back(new_card_val);
+  lepus::Value replace_args[] = {page_val, lepus::Value(0),
+                                 lepus::Value(next_roots)};
+  auto ok = RendererFunctions::FiberReplaceElementTemplateSlotChildren(
+      ctx, replace_args, 3);
+  EXPECT_TRUE(ok.Bool());
+
+  EXPECT_EQ(old_card->PeekMaterializedRoot(), nullptr);
+  EXPECT_EQ(old_leaf->PeekMaterializedRoot(), nullptr);
+  EXPECT_EQ(old_card->GetLogicalParent(), nullptr);
+  EXPECT_EQ(new_card->GetLogicalParent(), page.get());
+  ASSERT_NE(new_card->PeekMaterializedRoot(), nullptr);
+  ASSERT_NE(new_leaf->PeekMaterializedRoot(), nullptr);
+  EXPECT_EQ(new_card->PeekMaterializedRoot()->impl_id(), card_impl_id);
+  EXPECT_EQ(new_leaf->PeekMaterializedRoot()->impl_id(), leaf_impl_id);
+  const auto* label = DatasetValue(new_card->PeekMaterializedRoot().get(),
+                                   base::String("label"));
+  ASSERT_NE(label, nullptr);
+  EXPECT_EQ(label->StdString(), "after-card");
+  EXPECT_EQ(new_leaf->PeekMaterializedRoot()
+                ->data_model()
+                ->attributes()
+                .at(base::String("text"))
+                .StdString(),
+            "after-leaf");
+
+  lepus::Value ser_args[] = {page_val};
+  auto serialized =
+      RendererFunctions::FiberSerializeElementTemplate(ctx, ser_args, 1);
+  auto ser_roots = serialized.GetProperty("childSlots").GetProperty(0);
+  ASSERT_EQ(ser_roots.GetLength(), 1);
+  EXPECT_EQ(ser_roots.GetProperty(0).GetProperty("uid").Number(), -3);
+  EXPECT_EQ(ser_roots.GetProperty(0)
+                .GetProperty("childSlots")
+                .GetProperty(0)
+                .GetProperty(0)
+                .GetProperty("uid")
+                .Number(),
+            -4);
+
+  // Clear slot with null/empty array detaches physical children and empties
+  // slot.
+  lepus::Value clear_args[] = {page_val, lepus::Value(0), lepus::Value()};
+  EXPECT_TRUE(RendererFunctions::FiberReplaceElementTemplateSlotChildren(
+                  ctx, clear_args, 3)
+                  .Bool());
+  EXPECT_EQ(new_card->PeekMaterializedRoot(), nullptr);
+  EXPECT_EQ(new_card->GetLogicalParent(), nullptr);
+  EXPECT_TRUE(page_root->children().empty());
+  EXPECT_EQ(RendererFunctions::FiberSerializeElementTemplate(ctx, ser_args, 1)
+                .GetProperty("childSlots")
+                .GetProperty(0)
+                .GetLength(),
+            0);
+}
+
+TEST_P(ElementTemplateInstanceTest,
+       PAPIReplaceSlotChildrenRebuildsListWhileReusingSiblings) {
+  auto runtime = CreatePAPIRuntime();
+  auto* ctx = runtime::MTSRuntime::ToQuickContext(runtime.get());
+  auto& templates = tasm->template_entries_[DEFAULT_ENTRY_NAME]
+                        ->template_bundle_.element_template_infos_;
+
+  auto box_info = std::make_shared<ElementTemplateInfo>();
+  box_info->exist_ = true;
+  ElementInfo box_root;
+  box_root.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_VIEW;
+  box_root.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC, base::String("data-name"),
+                    lepus::Value(), 0}});
+  box_info->elements_.emplace_back(std::move(box_root));
+  templates["replace_box"] = std::move(box_info);
+
+  auto make_box = [&](const char* name, int uid) {
+    auto attrs = lepus::CArray::Create();
+    attrs->emplace_back(lepus::Value(name));
+    lepus::Value args[] = {lepus::Value("replace_box"), lepus::Value(),
+                           lepus::Value(attrs), lepus::Value(),
+                           lepus::Value(uid)};
+    return RendererFunctions::FiberCreateElementTemplate(ctx, args, 5);
+  };
+  auto make_list = [&](int uid) {
+    lepus::Value args[] = {lepus::Value("list"), lepus::Value(), lepus::Value(),
+                           lepus::Value(uid)};
+    return RendererFunctions::FiberCreateTypedElementTemplate(ctx, args, 4);
+  };
+
+  lepus::Value page_args[] = {lepus::Value("page"), lepus::Value(),
+                              lepus::Value(), lepus::Value(0)};
+  auto page_val =
+      RendererFunctions::FiberCreateTypedElementTemplate(ctx, page_args, 4);
+  auto page =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(page_val);
+  auto page_root = page->PeekMaterializedRoot();
+
+  auto a1_val = make_box("a1", -1);
+  auto l1_val = make_list(-2);
+  auto b1_val = make_box("b1", -3);
+  auto a1 =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(a1_val);
+  auto l1 =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(l1_val);
+  auto b1 =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(b1_val);
+
+  auto first_roots = lepus::CArray::Create();
+  first_roots->emplace_back(a1_val);
+  first_roots->emplace_back(l1_val);
+  first_roots->emplace_back(b1_val);
+  lepus::Value init_args[] = {page_val, lepus::Value(0),
+                              lepus::Value(first_roots)};
+  ASSERT_TRUE(RendererFunctions::FiberReplaceElementTemplateSlotChildren(
+                  ctx, init_args, 3)
+                  .Bool());
+  auto options = std::make_shared<PipelineOptions>();
+  manager->OnPatchFinish(options, page_root.get());
+
+  ASSERT_EQ(page_root->children().size(), 3u);
+  const int32_t a_id = a1->PeekMaterializedRoot()->impl_id();
+  const int32_t l1_id = l1->PeekMaterializedRoot()->impl_id();
+  const int32_t b_id = b1->PeekMaterializedRoot()->impl_id();
+
+  auto a2_val = make_box("a2", -4);
+  auto l2_val = make_list(-5);
+  auto b2_val = make_box("b2", -6);
+  auto a2 =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(a2_val);
+  auto l2 =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(l2_val);
+  auto b2 =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(b2_val);
+
+  auto next_roots = lepus::CArray::Create();
+  next_roots->emplace_back(a2_val);
+  next_roots->emplace_back(l2_val);
+  next_roots->emplace_back(b2_val);
+  lepus::Value replace_args[] = {page_val, lepus::Value(0),
+                                 lepus::Value(next_roots)};
+  ASSERT_TRUE(RendererFunctions::FiberReplaceElementTemplateSlotChildren(
+                  ctx, replace_args, 3)
+                  .Bool());
+  manager->OnPatchFinish(options, page_root.get());
+
+  ASSERT_EQ(page_root->children().size(), 3u);
+  EXPECT_EQ(a2->PeekMaterializedRoot()->impl_id(), a_id);
+  EXPECT_EQ(b2->PeekMaterializedRoot()->impl_id(), b_id);
+  EXPECT_NE(l2->PeekMaterializedRoot()->impl_id(), l1_id);
+  EXPECT_EQ(page_root->children()[0]->impl_id(), a_id);
+  EXPECT_EQ(page_root->children()[1]->impl_id(),
+            l2->PeekMaterializedRoot()->impl_id());
+  EXPECT_EQ(page_root->children()[2]->impl_id(), b_id);
+  EXPECT_EQ(l1->PeekMaterializedRoot(), nullptr);
+
+  // List item ReuseElementsFrom still rejects trees containing nested List.
+  auto list_parent1 =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+          make_list(-7));
+  auto list_parent2 =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+          make_list(-8));
+  ASSERT_NE(list_parent1->GetRoot(), nullptr);
+  EXPECT_FALSE(list_parent2->ReuseElementsFrom(*list_parent1));
+}
+
+TEST_P(ElementTemplateInstanceTest,
+       PAPIReplaceSlotChildrenDefersNewCompiledChildrenAndPreservesAnchor) {
+  auto runtime = CreatePAPIRuntime();
+  auto* ctx = runtime::MTSRuntime::ToQuickContext(runtime.get());
+  auto& templates = tasm->template_entries_[DEFAULT_ENTRY_NAME]
+                        ->template_bundle_.element_template_infos_;
+
+  // Container: <view> [slot 0] [slot 1] <text id="tail" /> </view>
+  auto container_info = std::make_shared<ElementTemplateInfo>();
+  container_info->exist_ = true;
+  ElementInfo container_root;
+  container_root.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_VIEW;
+  ElementInfo slot0;
+  slot0.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_SLOT;
+  slot0.slot_index_ = 0;
+  ElementInfo slot1;
+  slot1.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_SLOT;
+  slot1.slot_index_ = 1;
+  ElementInfo static_tail;
+  static_tail.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_TEXT;
+  static_tail.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String("id"),
+                    lepus::Value("tail"), 0}});
+  container_root.children_.emplace_back(std::move(slot0));
+  container_root.children_.emplace_back(std::move(slot1));
+  container_root.children_.emplace_back(std::move(static_tail));
+  container_info->elements_.emplace_back(std::move(container_root));
+  templates["anchor_container"] = std::move(container_info);
+
+  auto item_info = std::make_shared<ElementTemplateInfo>();
+  item_info->exist_ = true;
+  ElementInfo item_root;
+  item_root.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_VIEW;
+  item_root.attributes_ = std::make_shared<const TemplateAttributes>(
+      TemplateAttributes{Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC,
+                                   base::String("id"), lepus::Value(), 0}});
+  item_info->elements_.emplace_back(std::move(item_root));
+  templates["anchor_item"] = std::move(item_info);
+
+  auto make_item = [&](const char* id, int uid) {
+    auto attrs = lepus::CArray::Create();
+    attrs->emplace_back(lepus::Value(id));
+    lepus::Value args[] = {lepus::Value("anchor_item"), lepus::Value(),
+                           lepus::Value(attrs), lepus::Value(),
+                           lepus::Value(uid)};
+    return RendererFunctions::FiberCreateElementTemplate(ctx, args, 5);
+  };
+
+  lepus::Value page_args[] = {lepus::Value("page"), lepus::Value(),
+                              lepus::Value(), lepus::Value(0)};
+  auto page_val =
+      RendererFunctions::FiberCreateTypedElementTemplate(ctx, page_args, 4);
+  auto page =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(page_val);
+  auto page_root = page->PeekMaterializedRoot();
+
+  auto item_b_val = make_item("B", -2);
+  auto slot1_arr = lepus::CArray::Create();
+  slot1_arr->emplace_back(item_b_val);
+  auto container_slots = lepus::CArray::Create();
+  container_slots->emplace_back(lepus::Value(lepus::CArray::Create()));
+  container_slots->emplace_back(lepus::Value(slot1_arr));
+  lepus::Value c_args[] = {lepus::Value("anchor_container"), lepus::Value(),
+                           lepus::Value(), lepus::Value(container_slots),
+                           lepus::Value(-1)};
+  auto container_val =
+      RendererFunctions::FiberCreateElementTemplate(ctx, c_args, 5);
+  auto container = ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+      container_val);
+
+  lepus::Value ins_args[] = {page_val, lepus::Value(0), container_val};
+  RendererFunctions::FiberInsertNodeToElementTemplate(ctx, ins_args, 3);
+  auto options = std::make_shared<PipelineOptions>();
+  manager->OnPatchFinish(options, page_root.get());
+
+  auto container_el = container->PeekMaterializedRoot();
+  ASSERT_NE(container_el, nullptr);
+  ASSERT_EQ(container_el->children().size(), 2u);
+  EXPECT_EQ(container_el->children()[0]->data_model()->idSelector().str(), "B");
+  EXPECT_EQ(container_el->children()[1]->data_model()->idSelector().str(),
+            "tail");
+
+  // Empty slot 0 replaced with [A1], then replaced again before flush with [A2,
+  // A3] where A3 is eagerly materialized via GetElementByAttrSlot (MTRef path).
+  auto item_a1_val = make_item("A1", -3);
+  auto item_a2_val = make_item("A2", -4);
+  auto item_a3_val = make_item("A3", -5);
+  auto item_a1 =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(item_a1_val);
+  auto item_a2 =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(item_a2_val);
+  auto item_a3 =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(item_a3_val);
+
+  auto arr1 = lepus::CArray::Create();
+  arr1->emplace_back(item_a1_val);
+  lepus::Value rep1[] = {container_val, lepus::Value(0), lepus::Value(arr1)};
+  ASSERT_TRUE(
+      RendererFunctions::FiberReplaceElementTemplateSlotChildren(ctx, rep1, 3)
+          .Bool());
+  // Deferred: compiled child not synchronously materialized before flush.
+  EXPECT_EQ(item_a1->PeekMaterializedRoot(), nullptr);
+
+  auto arr2 = lepus::CArray::Create();
+  arr2->emplace_back(item_a2_val);
+  arr2->emplace_back(item_a3_val);
+  lepus::Value rep2[] = {container_val, lepus::Value(0), lepus::Value(arr2)};
+  ASSERT_TRUE(
+      RendererFunctions::FiberReplaceElementTemplateSlotChildren(ctx, rep2, 3)
+          .Bool());
+  EXPECT_EQ(item_a2->PeekMaterializedRoot(), nullptr);
+  EXPECT_EQ(item_a3->PeekMaterializedRoot(), nullptr);
+
+  // Eagerly materialize A3 via __GetElementByAttrSlot before flush.
+  lepus::Value get_args[] = {item_a3_val, lepus::Value(0)};
+  auto eager_a3 =
+      RendererFunctions::FiberGetElementByAttrSlot(ctx, get_args, 2);
+  ASSERT_TRUE(eager_a3.IsRefCounted());
+  ASSERT_NE(item_a3->PeekMaterializedRoot(), nullptr);
+
+  manager->OnPatchFinish(options, page_root.get());
+  ASSERT_EQ(container_el->children().size(), 4u);
+  EXPECT_EQ(container_el->children()[0]->data_model()->idSelector().str(),
+            "A2");
+  EXPECT_EQ(container_el->children()[1]->data_model()->idSelector().str(),
+            "A3");
+  EXPECT_EQ(container_el->children()[2]->data_model()->idSelector().str(), "B");
+  EXPECT_EQ(container_el->children()[3]->data_model()->idSelector().str(),
+            "tail");
+}
+
+TEST_P(ElementTemplateInstanceTest,
+       PAPIReplaceSlotChildrenRejectsInvalidInputsAndTypedList) {
+  auto runtime = CreatePAPIRuntime();
+  auto* ctx = runtime::MTSRuntime::ToQuickContext(runtime.get());
+
+  lepus::Value page_args[] = {lepus::Value("page"), lepus::Value(),
+                              lepus::Value(), lepus::Value(0)};
+  auto page_val =
+      RendererFunctions::FiberCreateTypedElementTemplate(ctx, page_args, 4);
+  lepus::Value list_args[] = {lepus::Value("list"), lepus::Value(),
+                              lepus::Value(), lepus::Value(-1)};
+  auto list_val =
+      RendererFunctions::FiberCreateTypedElementTemplate(ctx, list_args, 4);
+  lepus::Value view_args[] = {lepus::Value("view"), lepus::Value(),
+                              lepus::Value(), lepus::Value(-2)};
+  auto view_val =
+      RendererFunctions::FiberCreateTypedElementTemplate(ctx, view_args, 4);
+
+  auto arr = lepus::CArray::Create();
+  arr->emplace_back(view_val);
+  lepus::Value page_ok[] = {page_val, lepus::Value(0), lepus::Value(arr)};
+  ASSERT_TRUE(RendererFunctions::FiberReplaceElementTemplateSlotChildren(
+                  ctx, page_ok, 3)
+                  .Bool());
+
+  // Typed list parent rejected.
+  base::ErrorStorage::GetInstance().Reset();
+  lepus::Value list_rep[] = {list_val, lepus::Value(0), lepus::Value()};
+  EXPECT_FALSE(RendererFunctions::FiberReplaceElementTemplateSlotChildren(
+                   ctx, list_rep, 3)
+                   .Bool());
+
+  // Typed page slot != 0 rejected.
+  base::ErrorStorage::GetInstance().Reset();
+  lepus::Value bad_slot[] = {page_val, lepus::Value(1), lepus::Value()};
+  EXPECT_FALSE(RendererFunctions::FiberReplaceElementTemplateSlotChildren(
+                   ctx, bad_slot, 3)
+                   .Bool());
+
+  // Non-array/non-null children rejected.
+  base::ErrorStorage::GetInstance().Reset();
+  lepus::Value bad_children[] = {page_val, lepus::Value(0), lepus::Value(123)};
+  EXPECT_FALSE(RendererFunctions::FiberReplaceElementTemplateSlotChildren(
+                   ctx, bad_children, 3)
+                   .Bool());
+
+  // Already-attached handle rejected without mutating original slot.
+  auto reused_arr = lepus::CArray::Create();
+  reused_arr->emplace_back(view_val);
+  lepus::Value attached_rep[] = {page_val, lepus::Value(0),
+                                 lepus::Value(reused_arr)};
+  EXPECT_FALSE(RendererFunctions::FiberReplaceElementTemplateSlotChildren(
+                   ctx, attached_rep, 3)
+                   .Bool());
+
+  // Duplicate handle in the same batch rejected without mutating original slot.
+  lepus::Value dup_args[] = {lepus::Value("view"), lepus::Value(),
+                             lepus::Value(), lepus::Value(-3)};
+  auto dup_val =
+      RendererFunctions::FiberCreateTypedElementTemplate(ctx, dup_args, 4);
+  auto dup_arr = lepus::CArray::Create();
+  dup_arr->emplace_back(dup_val);
+  dup_arr->emplace_back(dup_val);
+  lepus::Value dup_rep[] = {page_val, lepus::Value(0), lepus::Value(dup_arr)};
+  EXPECT_FALSE(RendererFunctions::FiberReplaceElementTemplateSlotChildren(
+                   ctx, dup_rep, 3)
+                   .Bool());
+  base::ErrorStorage::GetInstance().Reset();
+
+  auto page =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(page_val);
+  auto view =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(view_val);
+  ASSERT_NE(page->PeekMaterializedRoot(), nullptr);
+  ASSERT_EQ(page->PeekMaterializedRoot()->children().size(), 1u);
+  EXPECT_EQ(page->PeekMaterializedRoot()->children()[0].get(),
+            view->PeekMaterializedRoot().get());
+
+  lepus::Value ser_args[] = {page_val};
+  auto ser_roots =
+      RendererFunctions::FiberSerializeElementTemplate(ctx, ser_args, 1)
+          .GetProperty("childSlots")
+          .GetProperty(0);
+  ASSERT_EQ(ser_roots.GetLength(), 1);
+  EXPECT_EQ(ser_roots.GetProperty(0).GetProperty("uid").Number(), -2);
+}
+
 INSTANTIATE_TEST_SUITE_P(ElementTemplateInstanceTestModule,
                          ElementTemplateInstanceTest,
                          ::testing::ValuesIn(fiber_element_generation_params));

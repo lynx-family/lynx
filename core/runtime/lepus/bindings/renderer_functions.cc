@@ -4215,6 +4215,49 @@ RENDERER_FUNCTION_CC(FiberRemoveNodeFromElementTemplate) {
   RETURN_UNDEFINED();
 }
 
+RENDERER_FUNCTION_CC(FiberReplaceElementTemplateSlotChildren) {
+  TRACE_EVENT(LYNX_TRACE_CATEGORY,
+              FIBER_REPLACE_ELEMENT_TEMPLATE_SLOT_CHILDREN);
+  // Replace all children in one dynamic Child Slot.
+  // parameter size >= 3
+  // [0] RefCounted -> templateInstance
+  // [1] Number -> childSlotIndex
+  // [2] Array | Null | Undefined -> children
+  if (argc < 3) {
+    ElementAPIError(
+        "FiberReplaceElementTemplateSlotChildren expects at least 3 arguments");
+    RETURN(lepus::Value(false));
+  }
+  CONVERT_ARG(arg0, 0);
+  CONVERT_ARG(arg1, 1);
+  CONVERT_ARG(arg2, 2);
+  auto* instance = GetElementTemplateInstanceFromValue(*arg0);
+  auto child_slot_index = DecodeElementTemplateSlotIndex(*arg1);
+  if (instance == nullptr || !child_slot_index.has_value()) {
+    RETURN(lepus::Value(false));
+  }
+  if (instance->IsListTemplate()) {
+    ElementAPIError(
+        "FiberReplaceElementTemplateSlotChildren does not support typed list "
+        "templates");
+    RETURN(lepus::Value(false));
+  }
+  if (instance->IsTypedTemplate() && *child_slot_index != 0) {
+    ElementAPIError(
+        "FiberReplaceElementTemplateSlotChildren typed template only supports "
+        "child slot 0");
+    RETURN(lepus::Value(false));
+  }
+  if (!arg2->IsArrayOrJSArray() && !arg2->IsNil() && !arg2->IsUndefined() &&
+      !arg2->IsEmpty()) {
+    ElementAPIError(
+        "FiberReplaceElementTemplateSlotChildren param 2 should be Array, "
+        "Null, or Undefined");
+    RETURN(lepus::Value(false));
+  }
+  RETURN(lepus::Value(instance->ReplaceChildSlot(*child_slot_index, *arg2)));
+}
+
 RENDERER_FUNCTION_CC(FiberSerializeElementTemplate) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, FIBER_SERIALIZE_ELEMENT_TEMPLATE);
   // Serialize one template instance into machine-consumable slot-aligned data.

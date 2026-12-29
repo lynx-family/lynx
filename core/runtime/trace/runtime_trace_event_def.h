@@ -954,6 +954,12 @@ inline constexpr const char* const FIBER_INSERT_NODE_TO_ELEMENT_TEMPLATE =
 inline constexpr const char* const FIBER_REMOVE_NODE_FROM_ELEMENT_TEMPLATE =
     "FiberRemoveNodeFromElementTemplate";
 /**
+ * @trace_description: Replace all children in an element-template child slot.
+ */
+inline constexpr const char* const
+    FIBER_REPLACE_ELEMENT_TEMPLATE_SLOT_CHILDREN =
+        "FiberReplaceElementTemplateSlotChildren";
+/**
  * @trace_description: Serialize an element-template subtree for runtime
  * transport or caching.
  */

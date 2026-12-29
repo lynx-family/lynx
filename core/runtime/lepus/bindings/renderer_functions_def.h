@@ -104,6 +104,7 @@
   V(FiberSetAttributeOfElementTemplate) \
   V(FiberInsertNodeToElementTemplate)   \
   V(FiberRemoveNodeFromElementTemplate) \
+  V(FiberReplaceElementTemplateSlotChildren) \
   V(FiberSerializeElementTemplate)      \
   V(FiberCreateTypedElementTemplate)    \
   V(FiberSetListItemInfoOfTemplate)     \

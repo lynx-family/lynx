@@ -201,6 +201,8 @@ constexpr static const char* kCFunctionInsertNodeToElementTemplate =
     "__InsertNodeToElementTemplate";
 constexpr static const char* kCFunctionRemoveNodeFromElementTemplate =
     "__RemoveNodeFromElementTemplate";
+constexpr static const char* kCFunctionReplaceElementTemplateSlotChildren =
+    "__ReplaceElementTemplateSlotChildren";
 constexpr static const char* kCFunctionSerializeElementTemplate =
     "__SerializeElementTemplate";
 constexpr static const char* kCFunctionCreateElementWithProperties =
