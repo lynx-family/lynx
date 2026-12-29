@@ -163,13 +163,14 @@ class HostScriptModuleInterceptor::Call final : public ModuleCallContext {
   std::shared_ptr<Interceptor> Provider(Kind kind) const {
     auto provider = provider_.lock();
     if (!provider || !provider->IsAttached() ||
-        provider->Generation() != generation_ ||
+        !provider->MatchesGeneration(generation_) ||
         !Interceptor::IsViewAlive(view_) ||
         (!provider->HasHandlers(kind) && !provider->IsTraceEnabled(kind))) {
       return nullptr;
     }
     return provider;
   }
+  uint64_t generation() const { return generation_; }
 
   lepus::Value Event() const {
     auto event = lepus::Value(lepus::Dictionary::Create());
@@ -471,7 +472,8 @@ bool HostScriptModuleInterceptor::AfterInvokeMethod(Runtime* runtime,
   if (!copy) return false;
   auto event = call->Event();
   event.SetProperty(kValue, std::move(*copy));
-  auto decision = handler->Dispatch(Kind::kResult, event);
+  auto decision =
+      handler->DispatchForGeneration(Kind::kResult, event, call->generation());
   if (!decision.failed && decision.patch.IsTable() &&
       decision.patch.Contains(kValue)) {
     result = RestoreJSValue(rt, decision.patch.GetProperty(kValue));
@@ -505,7 +507,8 @@ void HostScriptModuleInterceptor::WillInvokeCallback(
   auto event = call->Event();
   event.SetProperty(kArgumentIndex, lepus::Value(callback.argument_index()));
   event.SetProperty(kArgs, ToLepusValue(*args));
-  auto decision = handler->Dispatch(Kind::kCallback, event);
+  auto decision = handler->DispatchForGeneration(Kind::kCallback, event,
+                                                 call->generation());
   if (decision.pending) {
     auto delegate = call->delegate.lock();
     auto owned = call->callbacks[callback.argument_index()].lock();

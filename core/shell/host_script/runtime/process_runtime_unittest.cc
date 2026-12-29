@@ -1720,6 +1720,281 @@ TEST_F(ProcessRuntimeTest, InterruptsStuckLoadScriptAndEvaluate) {
   EXPECT_EQ(Value(Domain::kMTS, "1 + 2"), "3");
 }
 
+TEST_F(ProcessRuntimeTest, DualNamespaceControlLifecycleIsolationAndGuards) {
+  static constexpr const char* kControlJs = R"((() => {
+    const p = globalThis.__ctrlPort;
+    const active = { default: 0, 'agent-lynx': 0 };
+    const ensure = (ns, boot, id = 0) => {
+      if (active[ns]) return { ok: true, toolId: active[ns] };
+      const c = p.dispatch('realm.create', { toolId: id, namespace: ns });
+      if (!c.ok) return c;
+      if (boot) {
+        const b = p.dispatch('realm.eval', {
+          toolId: c.toolId, source: boot, url: 'host-script-bootstrap.js', mode: 1
+        });
+        if (!b.ok) {
+          if (!b.shutdown) p.dispatch('realm.destroy', { toolId: c.toolId });
+          return b;
+        }
+      }
+      const cm = p.dispatch('realm.commit', {
+        toolId: c.toolId, prevToolId: 0, namespace: ns
+      });
+      if (!cm.ok) {
+        if (!cm.shutdown) p.dispatch('realm.destroy', { toolId: c.toolId });
+        return cm;
+      }
+      active[ns] = c.toolId;
+      return { ok: true, toolId: c.toolId };
+    };
+    p.setCallbacks(null, null, null, (req) => {
+      const ns = req.namespace === 'agent-lynx' ? 'agent-lynx' : 'default';
+      if (req.op === 'ensure') return ensure(ns, req.bootstrap);
+      if (req.op === 'evaluate' || req.op === 'runOnThread') {
+        if (!active[ns]) {
+          const e = ensure(ns, req.bootstrap);
+          if (!e.ok) return e;
+        }
+        if (req.id && active[ns] !== req.id) {
+          return { ok: false, toolId: active[ns], error: 'TARGET_RUNTIME_DETACHED' };
+        }
+        return p.dispatch('realm.eval', {
+          toolId: active[ns], source: req.source, url: req.url, mode: 0
+        });
+      }
+      if (req.op === 'replace') {
+        const prev = active[ns] || 0;
+        const c = p.dispatch('realm.create', { toolId: req.id, namespace: ns });
+        if (!c.ok) return c;
+        const tid = c.toolId;
+        const abort = (r) => {
+          if (!r.shutdown) p.dispatch('realm.destroy', { toolId: tid });
+          return r;
+        };
+        if (req.bootstrap) {
+          const b = p.dispatch('realm.eval', {
+            toolId: tid, source: req.bootstrap, url: 'host-script-bootstrap.js', mode: 1
+          });
+          if (!b.ok) return abort(b);
+        }
+        if (req.url) {
+          const l = p.dispatch('realm.eval', {
+            toolId: tid, source: req.source, url: req.url, mode: 2
+          });
+          if (!l.ok) return abort(l);
+        }
+        const cm = p.dispatch('realm.commit', {
+          toolId: tid, prevToolId: prev, namespace: ns
+        });
+        if (!cm.ok) return abort(cm);
+        if (prev && prev !== tid) p.dispatch('realm.destroy', { toolId: prev });
+        active[ns] = tid;
+        return { ok: true, toolId: tid };
+      }
+      return { ok: false, error: 'INVALID_ARGUMENT' };
+    });
+  })())";
+
+  class ControlBindings final : public ProcessRuntime::RuntimeBindings {
+   public:
+    explicit ControlBindings(
+        std::shared_ptr<std::array<HostScriptBridge*, 3>> bridges)
+        : bridges_(std::move(bridges)) {}
+
+    bool Attach(base::UnsafeWeakPtr<runtime::js::Runtime>,
+                fml::RefPtr<fml::TaskRunner>,
+                ProcessRuntime::RealmAccess access) override {
+      if (access.is_framework && access.bridge) {
+        auto env = access.bridge->Env();
+        Napi::ContextScope ctx(env);
+        Napi::HandleScope scope(env);
+        env.Global().Set("__ctrlPort", access.bridge->CreateObject());
+        env.RunScript(kControlJs);
+        if (env.IsExceptionPending()) {
+          env.GetAndClearPendingException();
+          return false;
+        }
+      }
+      return true;
+    }
+
+   private:
+    std::shared_ptr<std::array<HostScriptBridge*, 3>> bridges_;
+  };
+
+  auto bridges = std::make_shared<std::array<HostScriptBridge*, 3>>();
+  auto ready = std::make_shared<Results>();
+  ASSERT_TRUE(runtime_.Initialize(
+      runners_, Collect(ready),
+      [bridges](Domain d) -> std::unique_ptr<ProcessRuntime::RuntimeBindings> {
+        class DomainControlBindings final
+            : public ProcessRuntime::RuntimeBindings {
+         public:
+          DomainControlBindings(
+              Domain dom, std::shared_ptr<std::array<HostScriptBridge*, 3>> b)
+              : dom_(dom), b_(std::move(b)) {}
+          bool Attach(base::UnsafeWeakPtr<runtime::js::Runtime> rt,
+                      fml::RefPtr<fml::TaskRunner> runner,
+                      ProcessRuntime::RealmAccess access) override {
+            if (access.is_framework && access.bridge) {
+              (*b_)[HostScriptDomainIndex(dom_)] = access.bridge;
+            }
+            return ControlBindings(b_).Attach(rt, std::move(runner), access);
+          }
+
+         private:
+          Domain dom_;
+          std::shared_ptr<std::array<HostScriptBridge*, 3>> b_;
+        };
+        return std::make_unique<DomainControlBindings>(d, bridges);
+      },
+      "globalThis.boot = 'ok';"));
+  ASSERT_TRUE(ready->WaitFor(3));
+  for (const auto& r : ready->Values()) ASSERT_TRUE(r.success) << r.error;
+
+  auto load_ns = [&](const std::string& src, Domain d, const std::string& ns,
+                     ProcessRuntime::LoadGuard g = {}) {
+    auto res = std::make_shared<Results>();
+    runtime_.LoadScript(src, "entry.js", Collect(res), d, std::move(g), ns);
+    EXPECT_TRUE(res->WaitFor(1));
+    return res->Values().front();
+  };
+  auto eval_ns = [&](Domain d, const std::string& src, const std::string& ns,
+                     bool debug = false) {
+    auto res = std::make_shared<Results>();
+    runtime_.Evaluate(d, src, "eval.js", Collect(res), debug, {}, ns);
+    EXPECT_TRUE(res->WaitFor(1));
+    return res->Values().front();
+  };
+
+  // Load both namespaces on BTS and confirm independent globals + rollback +
+  // LoadGuard cancellation at both kStart and kCommit.
+  ASSERT_TRUE(
+      load_ns("globalThis.tag = 'def-1';", Domain::kBTS, "default").success);
+  auto ag1 = load_ns("globalThis.tag = 'agent-1';", Domain::kBTS, "agent-lynx");
+  ASSERT_TRUE(ag1.success) << ag1.error;
+  EXPECT_EQ(eval_ns(Domain::kBTS, "[boot, tag]", "default").value_json,
+            "[\"ok\",\"def-1\"]");
+  EXPECT_EQ(eval_ns(Domain::kBTS, "[boot, tag]", "agent-lynx").value_json,
+            "[\"ok\",\"agent-1\"]");
+
+  // Reloading default leaves agent-lynx intact.
+  ASSERT_TRUE(
+      load_ns("globalThis.tag = 'def-2';", Domain::kBTS, "default").success);
+  EXPECT_EQ(eval_ns(Domain::kBTS, "tag", "default").value_json, "\"def-2\"");
+  EXPECT_EQ(eval_ns(Domain::kBTS, "tag", "agent-lynx").value_json,
+            "\"agent-1\"");
+
+  // Failed candidate load and LoadGuard cancellations roll back cleanly.
+  EXPECT_FALSE(load_ns("globalThis.tag = 'bad'; throw new Error('boom');",
+                       Domain::kBTS, "agent-lynx")
+                   .success);
+  EXPECT_EQ(
+      load_ns("globalThis.tag = 'cancel-start';", Domain::kBTS, "agent-lynx",
+              [](ProcessRuntime::LoadStage s) {
+                return s != ProcessRuntime::LoadStage::kStart;
+              })
+          .error,
+      "RUNTIME_LOAD_CANCELLED");
+  EXPECT_EQ(
+      load_ns("globalThis.tag = 'cancel-commit';", Domain::kBTS, "agent-lynx",
+              [](ProcessRuntime::LoadStage s) {
+                return s != ProcessRuntime::LoadStage::kCommit;
+              })
+          .error,
+      "RUNTIME_LOAD_CANCELLED");
+  EXPECT_EQ(eval_ns(Domain::kBTS, "tag", "agent-lynx").value_json,
+            "\"agent-1\"");
+
+  // Per-namespace IsLoading blocks same-namespace Evaluate without blocking
+  // the sibling namespace.
+  auto pending_load = std::make_shared<Results>();
+  auto blocked_agent = std::make_shared<Results>();
+  auto allowed_default = std::make_shared<Results>();
+  {
+    RunnerBlock hold(runners_.bts);
+    runtime_.LoadScript("globalThis.tag = 'agent-2';", "entry.js",
+                        Collect(pending_load), Domain::kBTS, {}, "agent-lynx");
+    runtime_.Evaluate(Domain::kBTS, "tag", "eval.js", Collect(blocked_agent),
+                      false, {}, "agent-lynx");
+    runtime_.Evaluate(Domain::kBTS, "tag", "eval.js", Collect(allowed_default),
+                      false, {}, "default");
+  }
+  ASSERT_TRUE(blocked_agent->WaitFor(1));
+  EXPECT_EQ(blocked_agent->Values().front().error, "RUNTIME_LOADING");
+  ASSERT_TRUE(pending_load->WaitFor(1));
+  EXPECT_TRUE(pending_load->Values().front().success);
+  ASSERT_TRUE(allowed_default->WaitFor(1));
+  EXPECT_TRUE(allowed_default->Values().front().success);
+  EXPECT_EQ(allowed_default->Values().front().value_json, "\"def-2\"");
+
+  // Two concurrent RunOnThread calls onto an uninitialized lazy agent-lynx UI
+  // realm both succeed on the lazily created sub-realm.
+  auto ui1 = std::make_shared<Results>();
+  auto ui2 = std::make_shared<Results>();
+  {
+    RunnerBlock hold(runners_.ui);
+    runtime_.RunOnThread(Domain::kUI,
+                         "globalThis.seq = (globalThis.seq || 0) + 1", "r1.js",
+                         Collect(ui1), {}, "agent-lynx");
+    runtime_.RunOnThread(Domain::kUI,
+                         "[boot, (globalThis.seq = (globalThis.seq || 0) + 1)]",
+                         "r2.js", Collect(ui2), {}, "agent-lynx");
+  }
+  ASSERT_TRUE(ui1->WaitFor(1));
+  ASSERT_TRUE(ui2->WaitFor(1));
+  EXPECT_EQ(ui1->Values().front().value_json, "1");
+  EXPECT_EQ(ui2->Values().front().value_json, "[\"ok\",2]");
+
+  // Bridge thread.eval forwards namespace to ProcessRuntime::RunOnThread.
+  auto bridge_eval = std::make_shared<std::promise<std::string>>();
+  auto bridge_future = bridge_eval->get_future();
+  runners_.bts->PostTask([&bridges, bridge_eval,
+                          tid = pending_load->Values().front().runtime_id] {
+    auto* br = (*bridges)[HostScriptDomainIndex(Domain::kBTS)];
+    auto env = br->Env();
+    Napi::ContextScope ctx(env);
+    Napi::HandleScope scope(env);
+    env.Global().Set("__done",
+                     Napi::Function::New(
+                         env,
+                         [](const Napi::CallbackInfo& info) -> Napi::Value {
+                           static_cast<std::promise<std::string>*>(info.Data())
+                               ->set_value(info[0].ToString().Utf8Value());
+                           return info.Env().Undefined();
+                         },
+                         "__done", bridge_eval.get()));
+    std::string js =
+        "__ctrlPort.dispatch('thread.eval', { domain: 'ui', source: 'seq + 40',"
+        " url: 'te.js', toolId: " +
+        std::to_string(tid) +
+        ", namespace: 'agent-lynx' }, (err, res) => __done(res && res.valueJson"
+        " ? res.valueJson : String(err)));";
+    env.RunScript(js.c_str());
+  });
+  ASSERT_EQ(bridge_future.wait_for(kTimeout), std::future_status::ready);
+  EXPECT_EQ(bridge_future.get(), "42");
+
+  // Debug evaluation lazily ensures agent-lynx when needed (tested on MTS
+  // after verifying stale pre-load RunOnThread rejection when an explicit
+  // LoadScript commits first).
+  auto mts_load = std::make_shared<Results>();
+  auto mts_stale = std::make_shared<Results>();
+  {
+    RunnerBlock hold(runners_.mts);
+    runtime_.LoadScript("globalThis.m = 'loaded';", "m.js", Collect(mts_load),
+                        Domain::kMTS, {}, "agent-lynx");
+    runtime_.RunOnThread(Domain::kMTS, "m", "stale.js", Collect(mts_stale), {},
+                         "agent-lynx");
+  }
+  ASSERT_TRUE(mts_load->WaitFor(1));
+  ASSERT_TRUE(mts_stale->WaitFor(1));
+  EXPECT_TRUE(mts_load->Values().front().success);
+  EXPECT_EQ(mts_stale->Values().front().error, "TARGET_RUNTIME_DETACHED");
+  EXPECT_EQ(eval_ns(Domain::kMTS, "[boot, m]", "agent-lynx", true).value_json,
+            "[\"ok\",\"loaded\"]");
+}
+
 }  // namespace
 }  // namespace shell
 }  // namespace lynx

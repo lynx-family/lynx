@@ -10,6 +10,7 @@
 #include <optional>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -53,8 +54,14 @@ using Completion = ProcessRuntime::Completion;
 using Guard = ProcessRuntime::Guard;
 using BindingFactory = ProcessRuntime::BindingFactory;
 using InitializationMode = ProcessRuntime::InitializationMode;
+using Stage = ProcessRuntime::LoadStage;
 enum class ProcessState { kRunning, kStopping, kStopped };
 enum class CompletionValue { kJSON, kSynchronous, kIgnored };
+
+constexpr const char* kNs[] = {"default", "agent-lynx"};
+size_t NsSlot(const std::string& s) { return s == kNs[1] ? 1 : 0; }
+const char* NormNs(const std::string& s) { return kNs[NsSlot(s)]; }
+std::atomic<uint64_t> g_next_runtime_id{0};
 
 std::string CurrentThread() {
   std::ostringstream stream;
@@ -156,7 +163,7 @@ class DomainRuntime final {
     if (executor_) executor_->Destroy();
   }
 
-  Result Initialize() {
+  Result Initialize(const std::string& ns = {}) {
     DCHECK(runner_->RunsTasksOnCurrentThread());
     if (lifetime_->load() != ProcessState::kRunning)
       return WithError(Identity(), kHostScriptErrRuntimeShutdown);
@@ -181,7 +188,8 @@ class DomainRuntime final {
                                         {alive, false, framework_.Bridge()})) {
       return WithError(Identity(), kHostScriptErrRuntimeBindingsAttachFailed);
     }
-    if (!framework_.AttachTool(identity_.runtime_id, napi_->proxy()->Env())) {
+    if (!framework_.Bridge()->AttachTool(identity_.runtime_id,
+                                         napi_->proxy()->Env(), ns)) {
       return WithError(Identity(), kHostScriptErrThreadBindingsAttachFailed);
     }
     attached_ = true;
@@ -296,13 +304,17 @@ struct DomainPublication {
     identity.domain = HostScriptDomainName(domain);
     identity.runtime_id = runtime_id;
     identity.owner_runner_id = static_cast<size_t>(runner->GetTaskQueueId());
+    ns_ids[0].store(runtime_id, std::memory_order_relaxed);
   }
-  Result Snapshot() const {
+  Result Snapshot(size_t s) const {
     auto initialized = std::atomic_load(&initialized_identity);
-    return initialized ? *initialized : identity;
+    Result res = initialized ? *initialized : identity;
+    res.runtime_id = ns_ids[s].load(std::memory_order_acquire);
+    return res;
   }
   Result identity;
   std::shared_ptr<const Result> initialized_identity;
+  std::array<std::atomic<uint64_t>, 2> ns_ids{};
   std::atomic<bool> ready{false};
 };
 
@@ -341,7 +353,8 @@ class DomainState final {
   }
 
   Result Load(uint64_t id, const std::string& source, const std::string& url,
-              const ProcessRuntime::LoadGuard& guard) {
+              const ProcessRuntime::LoadGuard& guard,
+              const std::string& ns = {}) {
     AssertOwner();
     identity_.owner_thread = CurrentThread();
     if (!IsRunning())
@@ -350,7 +363,9 @@ class DomainState final {
       return WithError(Identity(), kHostScriptErrHsrDebugDisabled);
     if (guard && !guard(ProcessRuntime::LoadStage::kStart))
       return WithError(Identity(), kHostScriptErrRuntimeLoadCancelled);
-    return Replace(id, source, url, guard);
+    if (NsSlot(ns) && !initialization_result_)
+      if (auto init = Initialize(); !init.success) return init;
+    return Replace(id, source, url, guard, ns);
   }
 
  private:
@@ -370,8 +385,86 @@ class DomainState final {
     if (ready) ready(result);
   }
 
+  using Str = HostScriptBridge::Str;
+  using RealmResult = HostScriptBridge::RealmResult;
+  RealmResult HandleRealmOp(Str op, uint64_t id, uint64_t pid, Str ns, Str src,
+                            Str url, int mode) {
+    AssertOwner();
+    auto fail = [&](std::string e, bool d = false) {
+      return RealmResult{false, std::move(e), {}, id, false, d};
+    };
+    if (op == "create") {
+      auto ic = identity_;
+      ic.runtime_id = id ? id : (id = g_next_runtime_id.fetch_add(1) + 1);
+      auto c = std::make_unique<DomainRuntime>(
+          std::move(ic), runner_,
+          binding_factory_ ? binding_factory_(domain_) : nullptr,
+          process_state_, *framework_);
+      if (!(last_cand_ = c->Initialize(NormNs(ns))).success)
+        return fail(std::move(last_cand_.error), !IsRunning());
+      realms_[id] = std::move(c);
+      return {true, {}, {}, id};
+    }
+    if (op == "destroy") {
+      if (active_ids_[0] == id) active_ids_[0] = 0;
+      if (active_ids_[1] == id) active_ids_[1] = 0;
+      realms_.erase(id);
+      return {true, {}, {}, id};
+    }
+    auto it = realms_.find(id);
+    if (it == realms_.end()) return fail(kHostScriptErrTargetRuntimeDetached);
+    if (op == "eval") {
+      if (mode < 0 || mode > 2) return fail(kHostScriptErrInvalidArgument);
+      const auto em = static_cast<CompletionValue>(mode);
+      auto r = it->second->Execute(
+          src, url, em, em == CompletionValue::kSynchronous ? Guard{} : guard_,
+          cancel_err_);
+      if (!IsRunning()) return fail(kHostScriptErrRuntimeShutdown, true);
+      if (em != CompletionValue::kJSON && !IsHostScriptRuntimeEnabled())
+        return fail(kHostScriptErrHsrDebugDisabled);
+      return {r.success, std::move(r.error), std::move(r.value_json), id,
+              r.has_value};
+    }
+    if (op != "commit") return fail(kHostScriptErrInvalidArgument);
+    if (!IsRunning()) return fail(kHostScriptErrRuntimeShutdown, true);
+    if (!IsHostScriptRuntimeEnabled())
+      return fail(kHostScriptErrHsrDebugDisabled);
+    if (load_guard_ && *load_guard_ && !(*load_guard_)(Stage::kCommit))
+      return fail(kHostScriptErrRuntimeLoadCancelled);
+    auto pit = pid ? realms_.find(pid) : realms_.end();
+    if (pit != realms_.end()) pit->second->Deactivate();
+    if (!it->second->Activate()) {
+      if (pit != realms_.end()) pit->second->Activate();
+      return fail(kHostScriptErrRuntimeBindingsActivationFailed);
+    }
+    const size_t slot = NsSlot(ns);
+    if (slot && load_guard_) ns1_loaded_ = true;
+    active_ids_[slot] = id;
+    publication_->ns_ids[slot].store(id, std::memory_order_release);
+    auto r = it->second->Identity();
+    r.success = true;
+    if (slot == 0) identity_ = r;
+    if (!initialization_result_.value_or(Result{}).success)
+      PublishInitialization(r);
+    else if (slot == 0)
+      std::atomic_store(&publication_->initialized_identity,
+                        std::make_shared<const Result>(identity_));
+    if (IsRunning()) framework_->Bridge()->CommitTool(id, pid);
+    return {true, {}, {}, id};
+  }
+
+  Result ToResult(RealmResult r, uint64_t fb) const {
+    Result res = Identity(r.tool_id ? r.tool_id : fb);
+    if (!r.ok) return WithError(std::move(res), std::move(r.error));
+    res.success = true;
+    res.has_value = r.has_value;
+    res.value_json = std::move(r.value_json);
+    return res;
+  }
+
   Result Replace(uint64_t id, const std::string& source, const std::string& url,
-                 const ProcessRuntime::LoadGuard& guard = {}) {
+                 const ProcessRuntime::LoadGuard& guard = {},
+                 const std::string& ns = {}) {
     AssertOwner();
     if (!IsRunning())
       return WithError(Identity(), kHostScriptErrRuntimeShutdown);
@@ -379,7 +472,7 @@ class DomainState final {
       auto framework = std::make_unique<HostScriptFramework>();
       auto thread_eval = [](Domain target, std::string source, std::string url,
                             HostScriptBridge::ThreadEvalCompletion completion,
-                            Guard guard) {
+                            Guard guard, std::string target_ns) {
         ProcessRuntime::GetInstance().RunOnThread(
             target, std::move(source), std::move(url),
             [completion = std::move(completion)](Result result) mutable {
@@ -389,7 +482,7 @@ class DomainState final {
                            std::move(result.error));
               }
             },
-            std::move(guard));
+            std::move(guard), std::move(target_ns));
       };
       if (framework->Initialize(
               runner_, binding_factory_ ? binding_factory_(domain_) : nullptr,
@@ -397,10 +490,24 @@ class DomainState final {
                 return state->load() == ProcessState::kRunning;
               },
               domain_, std::move(thread_eval), &IsHostScriptRuntimeEnabled)) {
+        framework->Bridge()->SetRealmHandler(
+            [this](auto&&... a) { return HandleRealmOp(a...); });
         framework_ = std::move(framework);
       } else {
         return WithError(Identity(), kHostScriptErrFrameworkInitFailed);
       }
+    }
+    if (auto* br = framework_->Bridge(); br->HasControl()) {
+      const bool first = !initialization_result_.value_or(Result{}).success;
+      load_guard_ = &guard;
+      if (guard) guard_ = [&] { return IsRunning() && guard(Stage::kStart); };
+      auto res = ToResult(
+          br->RunControl("replace", id, source, url, bootstrap_, NormNs(ns)),
+          active_ids_[NsSlot(ns)]);
+      guard_ = {};
+      load_guard_ = nullptr;
+      if (res.success && first) NotifyReady(res);
+      return res;
     }
     const uint64_t prev_tool_id = runtime_ ? runtime_->ToolId() : 0;
     auto identity = identity_;
@@ -472,6 +579,8 @@ class DomainState final {
     auto previous = std::move(runtime_);
     runtime_ = std::move(candidate);
     identity_ = runtime_->Identity();
+    publication_->ns_ids[0].store(identity_.runtime_id,
+                                  std::memory_order_release);
     const bool first_ready =
         !initialization_result_ || !initialization_result_->success;
     if (first_ready) {
@@ -497,7 +606,8 @@ class DomainState final {
                 const std::string& url, Completion completion,
                 const Guard& guard,
                 CompletionValue completion_value = CompletionValue::kJSON,
-                bool from_binding = false, bool debug = false) {
+                bool from_binding = false, bool debug = false,
+                const std::string& ns = {}) {
     AssertOwner();
     const char* cancel_error = from_binding
                                    ? kHostScriptErrSourceRuntimeDetached
@@ -516,9 +626,27 @@ class DomainState final {
       if (result.success && guard && !guard()) {
         result = WithError(Identity(), cancel_error);
       }
-      if (result.success && identity_.runtime_id != expected_id)
-        result = WithError(Identity(), kHostScriptErrTargetRuntimeDetached);
-      if (result.success && IsRunning()) {
+      auto* br = framework_ ? framework_->Bridge() : nullptr;
+      const bool ctrl = br && br->HasControl();
+      const char* nns = NormNs(ns);
+      auto cur = ctrl ? active_ids_[NsSlot(ns)] : identity_.runtime_id;
+      if (result.success && (ctrl || !NsSlot(ns)) &&
+          (expected_id ? cur != expected_id : ctrl && ns1_loaded_))
+        result = WithError(Identity(cur), kHostScriptErrTargetRuntimeDetached);
+      if (result.success && IsRunning() && ctrl) {
+        if (guard) guard_ = [&] { return IsRunning() && guard(); };
+        cancel_err_ = cancel_error;
+        RealmResult r{true, {}, {}, cur};
+        if (debug && !cur)
+          r = br->RunControl("ensure", 0, "", "", bootstrap_, nns);
+        if (r.ok)
+          r = debug ? HandleRealmOp("eval", r.tool_id, 0, nns, source, url, 0)
+                    : br->RunControl(from_binding ? "runOnThread" : "evaluate",
+                                     cur, source, url, bootstrap_, nns);
+        result = ToResult(std::move(r), cur);
+        guard_ = {};
+        cancel_err_ = kHostScriptErrRuntimeLoadCancelled;
+      } else if (result.success && IsRunning()) {
         const uint64_t tool_id = runtime_->ToolId();
         if (framework_ && !debug) {
           framework_->NotifyScriptBegin(
@@ -552,6 +680,8 @@ class DomainState final {
     // Complete readiness for unused lazy domains without allocating a VM.
     Initialize();
     publication_->ready.store(false, std::memory_order_release);
+    active_ids_.fill(0);
+    realms_.clear();
     runtime_.reset();
     framework_.reset();
   }
@@ -562,8 +692,10 @@ class DomainState final {
     return process_state_->load(std::memory_order_acquire) ==
            ProcessState::kRunning;
   }
-  Result Identity() const {
-    Result result = identity_;
+  Result Identity(uint64_t id = 0) const {
+    if (auto it = realms_.find(id ? id : active_ids_[0]); it != realms_.end())
+      return it->second->Identity();
+    Result result = id && id == last_cand_.runtime_id ? last_cand_ : identity_;
     result.executing_thread = CurrentThread();
     return result;
   }
@@ -574,6 +706,7 @@ class DomainState final {
   // Engine state and destruction remain on runner_. Queued tasks carry their
   // own completion, while Promise handles remain on the calling runtime.
   Result identity_;
+  Result last_cand_;
   Completion ready_callback_;
   std::optional<Result> initialization_result_;
   const Domain domain_;
@@ -581,6 +714,12 @@ class DomainState final {
   std::string bootstrap_;
   std::unique_ptr<HostScriptFramework> framework_;
   std::unique_ptr<DomainRuntime> runtime_;
+  std::unordered_map<uint64_t, std::unique_ptr<DomainRuntime>> realms_;
+  std::array<uint64_t, 2> active_ids_{};
+  bool ns1_loaded_ = false;
+  const ProcessRuntime::LoadGuard* load_guard_ = nullptr;
+  Guard guard_;
+  const char* cancel_err_ = kHostScriptErrRuntimeLoadCancelled;
 };
 
 Result ShutdownResult() {
@@ -617,7 +756,7 @@ class RuntimeGeneration final
   bool IsReady() const {
     return publication_->ready.load(std::memory_order_acquire);
   }
-  Result Snapshot() const { return publication_->Snapshot(); }
+  Result Snapshot(size_t s) const { return publication_->Snapshot(s); }
 
   // Count admission until work is queued. Closing never waits: the last
   // submission wakes the lifecycle runner.
@@ -773,18 +912,19 @@ class ProcessRuntime::Impl {
 
   void Evaluate(Domain domain, std::string source, std::string url,
                 Completion completion, Guard guard, bool from_binding = false,
-                bool debug = false) {
+                bool debug = false, std::string ns = {}) {
     auto generation = Current(domain);
     const char* error =
-        !IsHostScriptRuntimeEnabled()        ? kHostScriptErrHsrDebugDisabled
-        : IsLoading(domain) && !from_binding ? kHostScriptErrRuntimeLoading
-        : !IsValidDomain(domain)             ? kHostScriptErrInvalidDomain
+        !IsHostScriptRuntimeEnabled() ? kHostScriptErrHsrDebugDisabled
+        : IsLoading(domain, ns.c_str()) && !from_binding
+            ? kHostScriptErrRuntimeLoading
+        : !IsValidDomain(domain) ? kHostScriptErrInvalidDomain
         : !generation || generation->State() != ProcessState::kRunning
             ? kHostScriptErrRuntimeNotRunning
         : !generation->IsLazy() && !generation->IsReady()
             ? kHostScriptErrRuntimeNotReady
             : nullptr;
-    auto identity = generation ? generation->Snapshot() : Result{};
+    auto identity = generation ? generation->Snapshot(NsSlot(ns)) : Result{};
     identity.domain = HostScriptDomainName(domain);
     if (error) {
       if (completion) completion(WithError(std::move(identity), error));
@@ -799,10 +939,11 @@ class ProcessRuntime::Impl {
     if (!generation->Post([&] {
           return [expected_id = identity.runtime_id, source = std::move(source),
                   url = std::move(url), completion = std::move(completion),
-                  guard = std::move(guard), from_binding,
-                  debug](auto& owner) mutable {
+                  guard = std::move(guard), from_binding, debug,
+                  ns = std::move(ns)](auto& owner) mutable {
             owner->Evaluate(expected_id, source, url, std::move(completion),
-                            guard, CompletionValue::kJSON, from_binding, debug);
+                            guard, CompletionValue::kJSON, from_binding, debug,
+                            ns);
           };
         }) &&
         completion) {
@@ -859,7 +1000,7 @@ class ProcessRuntime::Impl {
   }
 
   void LoadScript(Domain domain, std::string source, std::string url,
-                  Completion completion, LoadGuard guard) {
+                  Completion completion, LoadGuard guard, std::string ns = {}) {
     if (!IsValidDomain(domain)) {
       if (completion) completion(WithError({}, kHostScriptErrInvalidDomain));
       return;
@@ -871,6 +1012,7 @@ class ProcessRuntime::Impl {
     }
     auto load = std::make_shared<Load>();
     load->domain = domain;
+    load->ns = NormNs(ns);
     load->source = std::move(source);
     load->url = std::move(url);
     load->completion = std::move(completion);
@@ -887,7 +1029,8 @@ class ProcessRuntime::Impl {
                   : nullptr;
       if (!error) {
         load_ = load;
-        loading_domain_.store(static_cast<int>(domain),
+        loading_domain_.store((static_cast<int>(domain) << 1) |
+                                  static_cast<int>(NsSlot(load->ns)),
                               std::memory_order_release);
       }
     }
@@ -895,10 +1038,11 @@ class ProcessRuntime::Impl {
       if (load->completion) load->completion(WithError({}, error));
       return;
     }
-    const auto id = next_runtime_id_.fetch_add(1) + 1;
+    const auto id = g_next_runtime_id.fetch_add(1) + 1;
     if (!generation->Post([this, load, id] {
           return [this, load, id](auto& owner) {
-            auto result = owner->Load(id, load->source, load->url, load->guard);
+            auto result =
+                owner->Load(id, load->source, load->url, load->guard, load->ns);
             FinishLoad(load, std::move(result));
           };
         }))
@@ -908,6 +1052,7 @@ class ProcessRuntime::Impl {
  private:
   struct Load {
     Domain domain = Domain::kBTS;
+    std::string ns = "default";
     std::string source;
     std::string url;
     Completion completion;
@@ -921,7 +1066,7 @@ class ProcessRuntime::Impl {
     const Owners owners{runners_.bts, runners_.mts, runners_.ui};
     return std::make_shared<RuntimeGeneration>(
         domain, owners[HostScriptDomainIndex(domain)], runners_.ui,
-        next_runtime_id_.fetch_add(1) + 1, ready, binding_factory_, bootstrap_,
+        g_next_runtime_id.fetch_add(1) + 1, ready, binding_factory_, bootstrap_,
         mode);
   }
 
@@ -939,10 +1084,10 @@ class ProcessRuntime::Impl {
     if (completion) completion(std::move(result));
   }
 
-  bool IsLoading(Domain domain) const {
-    return IsValidDomain(domain) &&
-           loading_domain_.load(std::memory_order_acquire) ==
-               static_cast<int>(domain);
+  bool IsLoading(Domain d, const char* ns = nullptr) const {
+    const int s = loading_domain_.load(std::memory_order_acquire);
+    return IsValidDomain(d) && s >= 0 && (s >> 1) == static_cast<int>(d) &&
+           (!ns || (s & 1) == static_cast<int>(NsSlot(ns)));
   }
 
   std::shared_ptr<RuntimeGeneration> Current(Domain domain) const {
@@ -953,7 +1098,6 @@ class ProcessRuntime::Impl {
 
   std::array<std::shared_ptr<RuntimeGeneration>, kHostScriptDomainCount>
       current_;
-  std::atomic<uint64_t> next_runtime_id_{0};
   // Serializes replacement with explicit initialization/shutdown, never JS.
   std::mutex lifecycle_mutex_;
   ProcessState state_ = ProcessState::kStopped;
@@ -991,16 +1135,18 @@ bool ProcessRuntime::IsReady(Domain domain) const {
 
 void ProcessRuntime::Evaluate(Domain domain, std::string source,
                               std::string url, Completion completion,
-                              bool debug, Guard guard) {
+                              bool debug, Guard guard, std::string ns) {
   impl_->Evaluate(domain, std::move(source), std::move(url),
-                  std::move(completion), std::move(guard), false, debug);
+                  std::move(completion), std::move(guard), false, debug,
+                  std::move(ns));
 }
 
 void ProcessRuntime::RunOnThread(Domain domain, std::string source,
                                  std::string url, Completion completion,
-                                 Guard guard) {
+                                 Guard guard, std::string ns) {
   impl_->Evaluate(domain, std::move(source), std::move(url),
-                  std::move(completion), std::move(guard), true);
+                  std::move(completion), std::move(guard), true, false,
+                  std::move(ns));
 }
 
 void ProcessRuntime::LoadScript(std::string source, std::string url,
@@ -1011,9 +1157,9 @@ void ProcessRuntime::LoadScript(std::string source, std::string url,
 
 void ProcessRuntime::LoadScript(std::string source, std::string url,
                                 Completion completion, Domain domain,
-                                LoadGuard guard) {
+                                LoadGuard guard, std::string ns) {
   impl_->LoadScript(domain, std::move(source), std::move(url),
-                    std::move(completion), std::move(guard));
+                    std::move(completion), std::move(guard), std::move(ns));
 }
 
 void ProcessRuntime::Shutdown(Completion completion) {

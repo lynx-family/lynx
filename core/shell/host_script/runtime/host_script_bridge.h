@@ -14,6 +14,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 #include "base/include/fml/task_runner.h"
 #include "base/include/thread/timed_task.h"
@@ -41,12 +42,21 @@ class HostScriptBridge final
   using ThreadEvalCompletion = std::function<void(
       bool success, bool has_value, std::string value_json, std::string error)>;
   using ThreadEvalHandler =
-      std::function<void(Domain target, std::string source, std::string url,
-                         ThreadEvalCompletion completion, Guard guard)>;
+      std::function<void(Domain, std::string, std::string, ThreadEvalCompletion,
+                         Guard, std::string)>;
   using ResourceReadCompletion =
       std::function<void(std::string error, std::string bytes)>;
   using ResourceReader = std::function<void(std::string path, bool as_text,
                                             ResourceReadCompletion completion)>;
+  using Str = const std::string&;
+  struct RealmResult {
+    bool ok = false;
+    std::string error, value_json;
+    uint64_t tool_id = 0;
+    bool has_value = false, shutdown = false;
+  };
+  using RealmHandler =
+      std::function<RealmResult(Str, uint64_t, uint64_t, Str, Str, Str, int)>;
 
   struct Config {
     Domain domain = Domain::kBTS;
@@ -73,9 +83,13 @@ class HostScriptBridge final
   void Detach();
 
   // Attaches, commits, or detaches a replaceable Tool Realm for this domain.
-  bool AttachTool(uint64_t tool_id, Napi::Env tool_env);
-  void CommitTool(uint64_t tool_id);
+  bool AttachTool(uint64_t id, Napi::Env env, Str ns = {});
+  void CommitTool(uint64_t id, std::optional<uint64_t> prev = {});
   void DetachTool(uint64_t tool_id);
+  void SetRealmHandler(RealmHandler h) { realm_handler_ = std::move(h); }
+  bool HasControl() const { return !on_control_.IsEmpty(); }
+  RealmResult RunControl(Str op, uint64_t id, Str src, Str url, Str boot = {},
+                         Str ns = {});
 
   // Thin lifecycle notifications into the Framework Realm debug ledger.
   void NotifyScriptBegin(const std::string& op, uint64_t tool_id,
@@ -88,12 +102,16 @@ class HostScriptBridge final
   void Uninstall() override { Detach(); }
   bool HasHandlers(InterceptKind kind) const override;
   bool IsTraceEnabled(InterceptKind kind) const override;
-  InterceptResult Dispatch(InterceptKind kind,
-                           const lepus::Value& event) override;
+  InterceptResult Dispatch(InterceptKind k, const lepus::Value& e) override {
+    return DispatchForGeneration(k, e, 0);
+  }
+  InterceptResult DispatchForGeneration(InterceptKind k, const lepus::Value& e,
+                                        uint64_t g) override;
   void RecordPassiveTrace(InterceptKind kind,
                           const lepus::Value& event) override;
   void ReportError(const std::string& message) override;
-  uint64_t Generation() const override { return active_tool_id_; }
+  uint64_t Generation() const override { return generation_; }
+  bool MatchesGeneration(uint64_t generation) const override;
   void OnViewDestroyed(base::LynxEntityId view) override;
 
   // LynxViewRegistry::Observer override.
@@ -189,8 +207,10 @@ class HostScriptBridge final
   uint64_t next_token_ = 1;
   uint64_t next_pending_ = 1;
   uint64_t active_tool_id_ = 0;
+  uint64_t generation_ = 0;
 
   std::array<bool, static_cast<size_t>(InterceptKind::kCount)> active_kinds_{};
+  std::unordered_map<uint64_t, uint64_t> tool_gens_;
   std::unordered_map<uint64_t, std::shared_ptr<Token>> tokens_;
   std::unordered_map<uint64_t, Pending> pending_;
   std::unordered_map<uint64_t, ToolSlot> tools_;
@@ -203,7 +223,10 @@ class HostScriptBridge final
   Napi::FunctionReference on_intercept_;
   Napi::FunctionReference on_event_;
   Napi::FunctionReference on_tool_call_;
+  Napi::FunctionReference on_control_;
   Napi::FunctionReference teardown_;
+  RealmHandler realm_handler_;
+  RealmResult* active_control_eval_ = nullptr;
 };
 
 }  // namespace lynx::shell

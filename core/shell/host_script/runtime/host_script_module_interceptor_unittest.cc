@@ -112,6 +112,15 @@ class Provider : public Interceptor {
   }
   void ReportError(const std::string&) override {}
   uint64_t Generation() const override { return generation; }
+  bool MatchesGeneration(uint64_t gen) const override {
+    return min_active_generation ? gen >= min_active_generation
+                                 : Interceptor::MatchesGeneration(gen);
+  }
+  InterceptResult DispatchForGeneration(Kind kind, const lepus::Value& event,
+                                        uint64_t gen) override {
+    generation_events.emplace_back(kind, gen);
+    return Interceptor::DispatchForGeneration(kind, event, gen);
+  }
   std::vector<lepus::Value> Events(Kind kind) const {
     std::vector<lepus::Value> matched;
     for (const auto& [event_kind, event] : events) {
@@ -120,6 +129,8 @@ class Provider : public Interceptor {
     return matched;
   }
   uint64_t generation = 1;
+  uint64_t min_active_generation = 0;
+  std::vector<std::pair<Kind, uint64_t>> generation_events;
   bool enabled = true;
   bool trace_enabled = false;
   bool call_enabled = true;
@@ -1771,6 +1782,43 @@ TEST_F(HostScriptModuleInterceptorTest,
   ASSERT_EQ(trace_args.GetLength(), 2);
   EXPECT_EQ(trace_args.GetProperty(0).GetProperty("v").StdString(), "original");
   EXPECT_EQ(trace_args.GetProperty(1).GetProperty("callback").Number(), 1);
+}
+
+TEST_F(HostScriptModuleInterceptorTest,
+       MultiGenerationMatchingForwardsCallGenerationToResultAndCallback) {
+  provider->generation = 10;
+  provider->min_active_generation = 10;
+  provider->dispatch = [](Kind kind, const lepus::Value&) -> InterceptResult {
+    if (kind == Kind::kResult) return Patch("value", lepus::Value(99));
+    if (kind == Kind::kCallback) {
+      return Patch("args", Array(lepus::Value(150)));
+    }
+    return {};
+  };
+  // Simulate a sibling namespace committing mid-call without retiring gen 10.
+  native->invoke = [&] { provider->generation = 11; };
+
+  std::vector<double> cb1_vals;
+  std::vector<double> cb2_vals;
+  Value args[] = {Callback(cb1_vals), Callback(cb2_vals)};
+  auto result = Call(args, 2);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_DOUBLE_EQ(result->getNumber(), 99.0);
+  ASSERT_EQ(native->saved_callbacks.size(), 2u);
+
+  Deliver(native->saved_callbacks.at(0), 100);
+  EXPECT_EQ(cb1_vals, std::vector<double>{150.0});
+  ASSERT_EQ(provider->generation_events.size(), 2u);
+  EXPECT_EQ(provider->generation_events[0], std::make_pair(Kind::kResult, 10u));
+  EXPECT_EQ(provider->generation_events[1],
+            std::make_pair(Kind::kCallback, 10u));
+
+  // Once gen 10 is retired, subsequent callbacks on the stale call bypass
+  // interception cleanly.
+  provider->min_active_generation = 12;
+  Deliver(native->saved_callbacks.at(1), 200);
+  EXPECT_EQ(cb2_vals, std::vector<double>{200.0});
+  EXPECT_EQ(provider->generation_events.size(), 2u);
 }
 
 #if ENABLE_TESTBENCH_RECORDER
