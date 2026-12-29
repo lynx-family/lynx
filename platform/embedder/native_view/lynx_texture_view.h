@@ -31,8 +31,11 @@ class LynxTextureView : public lynx::pub::LynxNativeView {
   bool IsSurfaceEnabled() override { return true; }
 
  private:
-  int width_ = 0;
-  int height_ = 0;
+  float logical_width_ = 0.0f;
+  float logical_height_ = 0.0f;
+  float pixel_ratio_ = 1.0f;
+  int surface_width_ = 0;
+  int surface_height_ = 0;
 };
 
 #endif  // PLATFORM_EMBEDDER_NATIVE_VIEW_LYNX_TEXTURE_VIEW_H_

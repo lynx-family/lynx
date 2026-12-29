@@ -12,6 +12,7 @@
 #include "base/trace/native/trace_event.h"
 #include "clay/lynx_adaptor/base_def.h"
 #include "clay/lynx_adaptor/clay_value.h"
+#include "clay/lynx_adaptor/painting_context_layout_utils.h"
 #include "clay/lynx_adaptor/platform_extra_bundle_clay.h"
 #include "clay/lynx_adaptor/platform_node_tag_resolver.h"
 #include "clay/lynx_adaptor/prop_bundle_impl.h"
@@ -29,14 +30,6 @@
 namespace lynx {
 
 namespace {
-
-float MaybeRoundLayoutMetric(float value) {
-#if defined(OS_MAC) || defined(OS_WIN)
-  return std::roundf(value);
-#else
-  return value;
-#endif
-}
 
 [[maybe_unused]] void ConvertListData(const lynx::tasm::ListData& origin,
                                       clay::LynxListData* res) {
@@ -316,18 +309,8 @@ void PaintingContextClay::UpdateLayout(int tag, float x, float y, float width,
   auto task = [view_context = view_context_, tag, x, y, width, height,
                paddings_copy, margins_copy, sticky_copy, has_sticky,
                display_none]() {
-    // Set margins, bounds, paddings.
-    // Margins should be earlier then bounds because of it may be used during
-    // bounds setting.
-    view_context->SetMargins(tag, margins_copy[0], margins_copy[1],
-                             margins_copy[2], margins_copy[3]);
-    view_context->SetBounds(
-        tag, MaybeRoundLayoutMetric(x), MaybeRoundLayoutMetric(y),
-        MaybeRoundLayoutMetric(width), MaybeRoundLayoutMetric(height));
-    view_context->SetPaddings(tag, MaybeRoundLayoutMetric(paddings_copy[0]),
-                              MaybeRoundLayoutMetric(paddings_copy[1]),
-                              MaybeRoundLayoutMetric(paddings_copy[2]),
-                              MaybeRoundLayoutMetric(paddings_copy[3]));
+    ApplyClayViewLayoutMetrics(view_context, tag, x, y, width, height,
+                               paddings_copy, margins_copy);
     if (auto* view = view_context->FindViewByViewId(tag)) {
       view->SetDisplayNone(display_none);
     }

@@ -7,6 +7,7 @@
 // cspell:ignore setsurfacecolorspace
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -67,15 +68,37 @@ void LynxTextureView::OnDetach() {
   TriggerEvent("detach", LynxValue(LynxValue::kCreateAsNullTag));
 }
 
+static int ComputeSurfaceExtent(float logical_extent, float pixel_ratio) {
+  if (!std::isfinite(logical_extent) || logical_extent <= 0.0f) {
+    return 0;
+  }
+  const double safe_ratio = (std::isfinite(pixel_ratio) && pixel_ratio > 0.0f)
+                                ? static_cast<double>(pixel_ratio)
+                                : 1.0;
+  const double scaled =
+      std::round(static_cast<double>(logical_extent) * safe_ratio);
+  if (scaled <= 0.0) {
+    return 0;
+  }
+  if (scaled >= static_cast<double>(std::numeric_limits<int>::max())) {
+    return std::numeric_limits<int>::max();
+  }
+  return static_cast<int>(scaled);
+}
+
 void LynxTextureView::OnLayoutChanged(float left, float top, float width,
                                       float height, float pixel_ratio) {
-  width_ = width;
-  height_ = height;
+  logical_width_ = width;
+  logical_height_ = height;
+  pixel_ratio_ =
+      (std::isfinite(pixel_ratio) && pixel_ratio > 0.0f) ? pixel_ratio : 1.0f;
+  surface_width_ = ComputeSurfaceExtent(width, pixel_ratio_);
+  surface_height_ = ComputeSurfaceExtent(height, pixel_ratio_);
 
   LynxValue detail(LynxValue::kCreateAsMapTag);
   detail.SetProperty("pixelRatio", LynxValue(pixel_ratio));
-  detail.SetProperty("width", LynxValue(width));
-  detail.SetProperty("height", LynxValue(height));
+  detail.SetProperty("width", LynxValue(logical_width_));
+  detail.SetProperty("height", LynxValue(logical_height_));
   TriggerEvent("resize", std::move(detail));
 }
 
@@ -101,7 +124,8 @@ void LynxTextureView::OnMethodInvoked(
     const bool changed = SetSurfaceColorSpace(space);
     callback(changed ? kSuccess : kInvalidStateError, LynxValue(changed));
   } else if (strcmp(method, "acquiresurface") == 0) {
-    lynx_surface_handle_t* handle = AcquireSurface(width_, height_);
+    lynx_surface_handle_t* handle =
+        AcquireSurface(surface_width_, surface_height_);
     if (handle) {
 #ifdef _WIN32
       int32_t pid = GetCurrentProcessId();
@@ -113,8 +137,8 @@ void LynxTextureView::OnMethodInvoked(
       LynxValue detail(LynxValue::kCreateAsMapTag);
       detail.SetProperty("processid", LynxValue(pid));
       detail.SetProperty("surface", LynxValue(surface));
-      detail.SetProperty("width", LynxValue(width_));
-      detail.SetProperty("height", LynxValue(height_));
+      detail.SetProperty("width", LynxValue(surface_width_));
+      detail.SetProperty("height", LynxValue(surface_height_));
       detail.SetProperty(
           "colorSpace",
           LynxValue(GetSurfaceColorSpace() == kLynxColorSpaceDisplayP3

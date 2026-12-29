@@ -508,8 +508,8 @@ void PaintingContext::PushContainer(const FloatPoint& offset,
   PushLayer(container_layer, painter, offset);
 }
 
-void PaintingContext::AddDrawableImage(int dx, int dy, int width, int height,
-                                       int64_t image_id,
+void PaintingContext::AddDrawableImage(float dx, float dy, float width,
+                                       float height, int64_t image_id,
                                        clay::DrawableImage::FitMode fit_mode) {
   StopRecordingIfNeeded();
   PendingDrawableImageLayer* image_layer =
@@ -517,8 +517,8 @@ void PaintingContext::AddDrawableImage(int dx, int dy, int width, int height,
   AppendLayer(image_layer);
 }
 
-void PaintingContext::AddPlatformView(int dx, int dy, int width, int height,
-                                      int64_t view_id) {
+void PaintingContext::AddPlatformView(float dx, float dy, float width,
+                                      float height, int64_t view_id) {
   StopRecordingIfNeeded();
   PendingPlatformViewLayer* platform_view_layer =
       new PendingPlatformViewLayer(dx, dy, width, height, view_id);

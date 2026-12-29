@@ -268,6 +268,7 @@ if (enable_unittests) {
       "component/nested_scroll/nested_scrollable_unittests.cc",
       "component/overlay_view_unittests.cc",
       "component/page_view_unittests.cc",
+      "component/painting_context_layout_unittests.cc",
       "component/platform_view_tag_sync_unittests.cc",
       "component/scroll_view_unittests.cc",
       "component/scrollbar/scrollbar_view_unittests.cc",
