@@ -11,6 +11,17 @@ The package loads the native addon from a matching optional platform package,
 such as `@lynx-js/node-lynx-darwin-arm64`, or from a local `build/` /
 `platform/` directory during development.
 
+On Linux, the native addon statically links Fontconfig and uses the host's
+font configuration and installed fonts for fallback. For example, on Debian
+or Ubuntu, run `apt-get install fontconfig-config fonts-noto-cjk fonts-noto-color-emoji`
+for CJK text and emoji.
+
+Building the Linux addon from source uses Skity's `skity_fontconfig_build`
+target. Install pkg-config and Meson 1.6.1 or newer in the build environment
+(`python3 -m pip install 'meson==1.8.3'`). Run
+`tools/env.sh pnpm --filter @lynx-js/node-lynx run build` from the repository
+root to build the addon and stage its ICU data and Fontconfig license.
+
 ## CLI
 
 Use the CLI for one-off screenshots, quick template validation, and preview

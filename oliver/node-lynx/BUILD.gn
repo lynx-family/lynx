@@ -121,6 +121,7 @@ oliver_node_lib("create_node_lynx") {
     }
   } else if (is_linux) {
     ldflags += [
+      "-Wl,--exclude-libs,libfontconfig.a",
       "-static-libgcc",
       "-static-libstdc++",
     ]

@@ -3,5 +3,7 @@ dist
 node_modules
 *.tgz
 platform/*/node_lynx.node
+platform/*/icudtl.dat
+platform/linux-x64/LICENSE.fontconfig
 resources/lynx_core.js
 resources/lynx_core_dev.js

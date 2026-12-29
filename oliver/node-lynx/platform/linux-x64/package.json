@@ -1,12 +1,12 @@
 {
   "name": "@lynx-js/node-lynx-linux-x64",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "main": "node_lynx.node",
   "description": "The dependency artifacts of @lynx-js/node-lynx on the Linux X64 platform.",
   "os": ["linux"],
   "cpu": ["x64"],
   "scripts": {
-    "pack": "cd ../../ && npm run build:publish:linux && cp build/linux/Release/node_lynx.node platform/linux-x64/ && cd platform/linux-x64 && npm pack"
+    "pack": "cd ../../ && npm run build:publish:linux && cd platform/linux-x64 && npm pack"
   },
   "author": "Lynx Authors",
   "license": "Apache-2.0",
@@ -15,6 +15,8 @@
     "url": "https://github.com/lynx-family/lynx.git"
   },
   "files": [
-    "node_lynx.node"
+    "node_lynx.node",
+    "icudtl.dat",
+    "LICENSE.fontconfig"
   ]
 }

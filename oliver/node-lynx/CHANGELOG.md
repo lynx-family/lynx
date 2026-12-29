@@ -1,5 +1,8 @@
 # CHANGELOG
 
+## 0.1.9
+1. [BugFix] Fix missing glyphs in mixed-script screenshots by loading ICU data from `icudtl.dat` next to the native addon. On Linux, statically linked Fontconfig finds installed fallback fonts for CJK text and emoji.
+
 ## 0.1.8
 1. [Feature] Support `'auto'` on either headless view dimension with optional `maxWidth` and `maxHeight` layout constraints. Use `screenshot({ withMetadata: true })` to get the PNG, pixel dimensions, logical layout size and pixel ratio together.
 

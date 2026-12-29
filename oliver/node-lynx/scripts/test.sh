@@ -2,6 +2,7 @@
 # Copyright 2026 The Lynx Authors. All rights reserved.
 # Licensed under the Apache License Version 2.0 that can be found in the
 # LICENSE file in the root directory of this source tree.
+# cspell:words libfontconfig
 
 set -euo pipefail
 
@@ -25,12 +26,18 @@ case "$(uname -s)" in
     ;;
 esac
 
-NATIVE_ADDON="${PACKAGE_ROOT}/build/${PLATFORM}/Release/node_lynx.node"
 PLATFORM_DIR="${PACKAGE_ROOT}/platform/${PLATFORM}-${ARCH}"
 
 cd "${PACKAGE_ROOT}"
 pnpm run build
-cp "${NATIVE_ADDON}" "${PLATFORM_DIR}/"
+if [[ "${PLATFORM}" == "linux" ]]; then
+  dynamic_section="$("${PACKAGE_ROOT}/../../buildtools/llvm/bin/llvm-readelf" -d "${PLATFORM_DIR}/node_lynx.node")"
+  if [[ "${dynamic_section}" == *libfontconfig.so* ]]; then
+    echo "Linux node-lynx must link Fontconfig statically" >&2
+    exit 1
+  fi
+fi
+test -s "${PLATFORM_DIR}/icudtl.dat"
 pnpm exec tsc --noEmit
 pnpm exec tsc --noEmit --strict --skipLibCheck --target es2020 --module commonjs test/screenshot_types.ts
 
@@ -39,6 +46,9 @@ node test/headless_view_features.js
 node test/headless_view_integration.js
 node test/standalone_trace.js
 if [[ -n "${TASM_MODULE:-}" ]]; then
+  if [[ "${PLATFORM}" == "linux" ]]; then
+    node test/headless_text_fallback.js
+  fi
   node test/headless_mts_modules.js
   node test/headless_auto_size.js
 fi

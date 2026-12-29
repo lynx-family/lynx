@@ -706,6 +706,9 @@ jobs:
         uses: ./lynx/.github/actions/common-deps
         with:
           target: clay
+      - name: Install Meson for Fontconfig
+        if: steps.atime_check.outputs.should-run != 'false'
+        run: python3 -m pip install 'meson==1.8.3'
       - name: Atime Snapshot
         id: atime_snapshot
         if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
