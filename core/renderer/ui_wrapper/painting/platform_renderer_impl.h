@@ -60,6 +60,7 @@ class PlatformRendererImpl : public PlatformRenderer {
   int GetId() const override { return id_; }
   const base::String& GetTagName() const { return tag_name_; }
   bool IsOverlay() const { return is_overlay_; }
+  bool IsTransfer() const { return is_transfer_; }
   PlatformRendererType GetPlatformRendererType() const { return type_; }
 
   base::String GetExtendedRendererTagName() const override;
@@ -144,6 +145,7 @@ class PlatformRendererImpl : public PlatformRenderer {
   bool is_ui_owner_child_ = false;
   int32_t fragment_parent_id_ = -1;
   bool is_overlay_ = false;
+  bool is_transfer_ = false;
 };
 
 }  // namespace lynx::tasm

@@ -124,20 +124,22 @@ std::vector<float> NativePaintingCtxPlatformDarwinRef::GetTransformValue(
   return GetTransformValueForEventTarget(sign, offsets);
 }
 
-bool NativePaintingCtxPlatformDarwinRef::GetRootLocation(int32_t root_id, CoordinateSpace space,
-                                                         float location[2]) {
+UIView* NativePaintingCtxPlatformDarwinRef::GetEventRootHostView(int32_t root_id) {
   auto* factory = static_cast<PlatformRendererDarwinFactory*>(view_factory_.get());
   auto* context = factory != nullptr ? factory->GetContext() : nullptr;
   if (!context) {
-    return false;
+    return nil;
   }
-  UIView* host;
   if (root_id == kRootId) {
-    host = context->GetContainerView();
-  } else {
-    LynxUI* root = [context->GetUIOwner() findUIBySign:root_id];
-    host = root.touchEventSourceView ?: root.view;
+    return context->GetContainerView();
   }
+  LynxUI* root = [context->GetUIOwner() findUIBySign:root_id];
+  return root.touchEventSourceView ?: root.view;
+}
+
+bool NativePaintingCtxPlatformDarwinRef::GetRootLocation(int32_t root_id, CoordinateSpace space,
+                                                         float location[2]) {
+  UIView* host = GetEventRootHostView(root_id);
   UIWindow* window = host.window;
   if (window == nil) {
     return false;
@@ -240,7 +242,7 @@ bool NativePaintingCtxPlatformDarwinRef::RequestRootFocus(int32_t root_id, bool 
   if (root_id != kRootId && !GetEventTargetHelper()->IsActiveEventRoot(root_id)) {
     return false;
   }
-  UIView* view = GetPlatformRendererView(root_id);
+  UIView* view = GetEventRootHostView(root_id);
   if (view.window == nil || (focused && !view.window.isKeyWindow)) {
     return false;
   }
@@ -258,7 +260,7 @@ void NativePaintingCtxPlatformDarwinRef::NotifyInputRootsStateChanged(UIWindow* 
   const auto& active_roots = GetEventTargetHelper()->GetActiveEventRootIds();
   roots.insert(roots.end(), active_roots.begin(), active_roots.end());
   for (int32_t root_id : roots) {
-    UIView* view = GetPlatformRendererView(root_id);
+    UIView* view = GetEventRootHostView(root_id);
     if (window != nil && view.window != window) {
       continue;
     }

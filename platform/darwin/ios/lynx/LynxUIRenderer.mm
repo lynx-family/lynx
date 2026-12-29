@@ -535,6 +535,12 @@ static id<LynxServiceTextProtocol> getTextService() {
   }
 }
 
+- (void)SetPlatformEventRootSize:(NSInteger)rootSign size:(CGSize)size {
+  if (auto *platform_ref = CastToNativePaintingCtxPlatformRef(_paintingCtxPlatformRef)) {
+    platform_ref->SetPlatformEventRootSize(static_cast<int32_t>(rootSign), size.width, size.height);
+  }
+}
+
 - (LynxPlatformEventBehavior)HitTestAndCachePlatformEventBehavior:(NSInteger)rootSign
                                                             point:(CGPoint)point {
   if (auto *platform_ref = CastToNativePaintingCtxPlatformRef(_paintingCtxPlatformRef)) {
