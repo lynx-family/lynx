@@ -57,6 +57,7 @@ struct BackendState {
   std::optional<text::TextStroke> stroke;
   std::optional<text::TextShadow> shadow;
   std::optional<float> line_height;
+  std::optional<float> justify_threshold;
   std::optional<std::string> font_variations;
   std::vector<FontFeatures> font_feature_updates;
   std::vector<int> text_backgrounds;
@@ -72,6 +73,7 @@ class FakeParagraphBuilder : public text::ParagraphBuilder {
     state_.stroke.reset();
     state_.shadow.reset();
     state_.line_height.reset();
+    state_.justify_threshold.reset();
     state_.font_variations.reset();
     state_.font_feature_updates.clear();
     state_.text_backgrounds.clear();
@@ -86,6 +88,8 @@ class FakeParagraphBuilder : public text::ParagraphBuilder {
                          size_t length) override {
     if (key == kTextPropLineHeight && length == sizeof(float)) {
       state_.line_height = *static_cast<float*>(value);
+    } else if (key == kTextPropJustifyThreshold && length == sizeof(float)) {
+      state_.justify_threshold = *static_cast<float*>(value);
     } else if (key == kTextPropLineHeightAlignment &&
                length == sizeof(uint32_t)) {
       state_.line_height_alignment = *static_cast<uint32_t*>(value);
@@ -515,6 +519,29 @@ TEST_F(TextLayoutTextraTest, ExplicitLineHeightsRemainSupported) {
     ASSERT_TRUE(state_.line_height.has_value());
     EXPECT_FLOAT_EQ(*state_.line_height, value[0] == '0' ? 0.f : 24.f);
   }
+}
+
+TEST_F(TextLayoutTextraTest, JustifyThresholdUpdatesAndResets) {
+  auto handle = CreateDetachedComposeText();
+  auto* element = static_cast<TextElement*>(handle->content_element().get());
+  auto* layout = event_context_->text_layout();
+  auto update = [&](const lepus::Value& value) {
+    element->SetAttribute("justify-threshold", value);
+    element->PrepareForDetachedMeasurement();
+    layout->DispatchLayoutBefore(element);
+    return state_.justify_threshold;
+  };
+
+  layout->DispatchLayoutBefore(element);
+  EXPECT_FALSE(state_.justify_threshold.has_value());
+  EXPECT_EQ(update(lepus::Value("0.25")), 0.25f);
+  EXPECT_EQ(update(lepus::Value(0)), 0.f);
+  EXPECT_EQ(update(lepus::Value(1.01)), 0.f);
+  EXPECT_EQ(update(lepus::Value("-0.1")), 0.f);
+  EXPECT_EQ(update(lepus::Value("0.5px")), 0.f);
+  EXPECT_EQ(update(lepus::Value("NaN")), 0.f);
+  EXPECT_EQ(update(lepus::Value(1)), 1.f);
+  EXPECT_FALSE(update(lepus::Value()).has_value());
 }
 
 TEST_F(TextLayoutTextraTest, LineHeightStyleAttributesAreForwarded) {

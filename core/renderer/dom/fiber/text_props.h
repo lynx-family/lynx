@@ -81,6 +81,7 @@ enum TextPropertyKeyID {
   kPropInlineTruncation = 113,
   kPropInlineEndWithFont = 114,
   kTextPropPunctuationTrimRule = 115,
+  kTextPropJustifyThreshold = 116,
 
   kTextPropEnd = 0xFF,
 };
@@ -113,6 +114,7 @@ struct TextProps {
   // attributes
   std::optional<int> text_max_line;        //=-1
   std::optional<base::String> image_mode;  //""
+  std::optional<float> justify_threshold;
   base::Vector<PunctuationTrimRule> punctuation_trim_rules;
   std::optional<uint32_t> line_height_alignment;
   std::optional<uint32_t> line_height_trim;

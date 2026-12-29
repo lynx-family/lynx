@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 4.6.1
+
+- Add `justify-threshold` to `<text>` to limit extra spacing on justified lines when TextService is enabled on Android or iOS.
+
 ## 4.6.0
 
 - Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.
