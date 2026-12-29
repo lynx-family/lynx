@@ -6,10 +6,12 @@ package com.lynx.tasm.fluency;
 import androidx.annotation.UiThread;
 import com.lynx.tasm.LynxBooleanOption;
 import com.lynx.tasm.behavior.LynxContext;
+import java.lang.ref.WeakReference;
 import java.security.SecureRandom;
 
 public class FluencyTraceHelper {
   private FluencyTracerImpl mTracer;
+  private WeakReference<LynxContext> mPageContext;
 
   private final SecureRandom mSecureRandom = new SecureRandom();
   public static final double UNKNOWN_FLUENCY_PAGECONFIG_PROBABILITY = -1;
@@ -25,6 +27,7 @@ public class FluencyTraceHelper {
 
   public FluencyTraceHelper(LynxContext context) {
     setPageConfigProbability(context.getEnableLynxScrollFluency());
+    mPageContext = new WeakReference<>(context);
     mTracer = new FluencyTracerImpl(context);
   }
 
@@ -138,7 +141,17 @@ public class FluencyTraceHelper {
 
   @UiThread
   public void start(int sign, String scene, String tag) {
-    if (mTracer == null || !shouldSendAllScrollEvent()) {
+    if (mTracer == null) {
+      return;
+    }
+    LynxContext context = mPageContext == null ? null : mPageContext.get();
+    FluencySample.PageSampling sampling = context == null ? null : context.getFluencyPageSampling();
+    FluencySample.Decision decision = null;
+    if (sampling != null && mPageConfigProbability < 0 && mEnabled == LynxBooleanOption.UNSET
+        && !FluencySample.isForceEnabled()) {
+      decision = sampling.decide();
+    }
+    if (decision != null ? !decision.collect : !shouldSendAllScrollEvent()) {
       return;
     }
     FluencyTracerImpl.FluencyTracerConfig config = new FluencyTracerImpl.FluencyTracerConfig();
@@ -146,12 +159,16 @@ public class FluencyTraceHelper {
     config.setTag(tag);
     config.setPageConfigProbability(mPageConfigProbability);
     config.setEnabledBySampling(mEnabled);
+    if (decision != null) {
+      config.setPageSampling(sampling, decision);
+    }
     mTracer.start(sign, config);
   }
 
   @UiThread
   public void stop(int sign) {
-    if (mTracer == null || !shouldSendAllScrollEvent()) {
+    // Stop a tracer that was actually started; don't sample again on a stop callback.
+    if (mTracer == null) {
       return;
     }
     mTracer.stop(sign);

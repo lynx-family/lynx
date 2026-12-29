@@ -13,6 +13,7 @@ import java.util.Map;
 // LynxLoadOption represents switches for Lynx's specific atomic abilities
 public final class LynxLoadMeta {
   String url;
+  String samplingPageId;
   byte[] binaryData;
   ByteBuffer byteBuffer;
   TemplateBundle bundle;
@@ -24,8 +25,9 @@ public final class LynxLoadMeta {
 
   private LynxLoadMeta(String url, byte[] binaryData, ByteBuffer byteBuffer, TemplateBundle bundle,
       TemplateData initialData, TemplateData globalProps, LynxLoadMode loadMode, int loadOptions,
-      Map<String, String> lynxViewConfig) {
+      Map<String, String> lynxViewConfig, String samplingPageId) {
     this.url = url;
+    this.samplingPageId = samplingPageId;
     this.binaryData = binaryData;
     this.byteBuffer = byteBuffer;
     this.bundle = bundle;
@@ -130,6 +132,7 @@ public final class LynxLoadMeta {
 
   public static class Builder {
     private String url;
+    private String samplingPageId;
     private byte[] binaryData;
     private TemplateBundle bundle;
     private TemplateData initialData;
@@ -142,6 +145,15 @@ public final class LynxLoadMeta {
     public void setUrl(String url) {
       this.url = url;
     }
+
+    /**
+     * Sets the canonical page ID assigned by the host for SDK sampling. Use the same relative
+     * template path as in the sampling configuration, not a URL. Omit this for unclassified pages.
+     */
+    public void setSamplingPageId(String pageId) {
+      this.samplingPageId = pageId;
+    }
+
     public void setBinaryData(byte[] binaryData) {
       this.binaryData = binaryData;
     }
@@ -169,7 +181,8 @@ public final class LynxLoadMeta {
 
     public LynxLoadMeta build() {
       return new LynxLoadMeta(this.url, this.binaryData, this.byteBuffer, this.bundle,
-          this.initialData, this.globalProps, this.loadMode, this.loadOptions, this.lynxViewConfig);
+          this.initialData, this.globalProps, this.loadMode, this.loadOptions, this.lynxViewConfig,
+          this.samplingPageId);
     }
   }
 }
