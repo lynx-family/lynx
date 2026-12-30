@@ -22,7 +22,9 @@
 #include "core/renderer/css/ng/supports/supports_evaluator.h"
 #include "core/renderer/css/parser/css_string_parser.h"
 #include "core/renderer/css/unit_handler.h"
+#include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/component_element.h"
+#include "core/renderer/dom/fiber/raw_text_element.h"
 #include "core/renderer/dom/selector/fiber_element_selector.h"
 #include "core/renderer/dom/style_resolver.h"
 #include "core/renderer/dom/vdom/radon/node_select_options.h"
@@ -52,6 +54,11 @@ namespace lynx {
 namespace devtool {
 
 namespace {
+
+bool IsEmbeddedRawText(const Element* element) {
+  return element->is_raw_text() && element->element_manager() &&
+         element->element_manager()->IsLayoutInElementModeOn();
+}
 
 // Compare keyframes name order
 // For exmaple:
@@ -824,13 +831,18 @@ Element* ElementInspector::GetChildElementForComponentRemoveView(
 }
 
 void ElementInspector::Flush(Element* element,
-                             const CSSVariableSnapshot* variable_snapshot) {
+                             const CSSVariableSnapshot* variable_snapshot,
+                             std::string_view edited_attribute) {
   if (HasDataModel(element)) {
     auto* inspector_attribute = element->inspector_attribute();
     CHECK_NULL_AND_LOG_RETURN(inspector_attribute,
                               "inspector_attribute is null");
 
     for (const auto& name : inspector_attribute->attr_order_) {
+      if (name == tasm::RawTextElement::kTextAttr && name != edited_attribute &&
+          IsEmbeddedRawText(element)) {
+        continue;
+      }
       element->SetAttribute(name,
                             Value(inspector_attribute->attr_map_.at(name)));
     }
@@ -1496,6 +1508,12 @@ lynx::devtool::LynxAttributePair ElementInspector::GetAttrFromAttributeHolder(
     }
     order.push_back(name);
     map[name] = value;
+  }
+  if (IsEmbeddedRawText(element) &&
+      map.find(tasm::RawTextElement::kTextAttr) == map.end()) {
+    const auto* raw_text = static_cast<const tasm::RawTextElement*>(element);
+    order.emplace_back(tasm::RawTextElement::kTextAttr);
+    map.emplace(tasm::RawTextElement::kTextAttr, raw_text->content().str());
   }
   return std::make_pair(order, map);
 }

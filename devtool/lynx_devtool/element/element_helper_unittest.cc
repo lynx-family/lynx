@@ -28,6 +28,7 @@
 #include "core/renderer/css/shared_css_fragment.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
+#include "core/renderer/dom/fiber/raw_text_element.h"
 #include "core/renderer/dom/vdom/radon/radon_component.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
@@ -346,6 +347,70 @@ class ElementHelperTest : public ::testing::Test {
     manager->SetConfig(config);
   }
 };
+
+TEST_F(ElementHelperTest, RawTextAttributesInEmbeddedModes) {
+  for (auto mode :
+       {tasm::EmbeddedMode::UNSET, tasm::EmbeddedMode::LAYOUT_IN_ELEMENT,
+        tasm::EmbeddedMode::FRAGMENT_LAYER_RENDER}) {
+    tasm::PageOptions options;
+    options.SetEmbeddedMode(mode);
+    manager->SetPageOptions(options);
+    auto raw = manager->CreateFiberRawText();
+    raw->SetText(lepus::Value("item "));
+    auto* element = static_cast<tasm::Element*>(raw.get());
+    ElementInspector::InitForInspector(std::make_tuple(element));
+    auto attributes = ElementHelper::GetAttributesImpl(element);
+    ASSERT_EQ(attributes.size(), 2u);
+    EXPECT_EQ(attributes[0].asString(), "text");
+    EXPECT_EQ(attributes[1].asString(), "item ");
+
+    raw->SetText(lepus::Value(""));
+    auto empty = ElementInspector::GetAttrFromAttributeHolder(element);
+    ASSERT_EQ(empty.first.size(), 1u);
+    EXPECT_EQ(empty.second.at("text"), "");
+    raw->SetAttribute(base::String("text"), lepus::Value(42));
+    auto updated = ElementInspector::GetAttrFromAttributeHolder(element);
+    ASSERT_EQ(updated.first.size(), 1u);
+    EXPECT_EQ(updated.second.at("text"), "42");
+  }
+}
+
+TEST_F(ElementHelperTest, LegacyPipelineOnlyWritesRawTextOnExplicitEdit) {
+  manager->enable_new_styling_pipeline_ = false;
+  for (auto mode : {tasm::EmbeddedMode::LAYOUT_IN_ELEMENT,
+                    tasm::EmbeddedMode::FRAGMENT_LAYER_RENDER}) {
+    SCOPED_TRACE(static_cast<int>(mode));
+    tasm::PageOptions options;
+    options.SetEmbeddedMode(mode);
+    manager->SetPageOptions(options);
+    auto raw = manager->CreateFiberRawText();
+    raw->SetText(lepus::Value("item "));
+    auto* element = static_cast<tasm::Element*>(raw.get());
+    ElementInspector::InitForInspector(std::make_tuple(element));
+    const auto& attributes = element->data_model()->attributes();
+    ASSERT_FALSE(attributes.contains("text"));
+
+    ElementHelper::SetAttributesAsText(element, "title", R"(title="probe")");
+    const auto title = attributes.find("title");
+    ASSERT_NE(title, attributes.end());
+    EXPECT_EQ(title->second.StdString(), "probe");
+    EXPECT_FALSE(attributes.contains("text"));
+    EXPECT_EQ(
+        ElementHelper::GetAttributesAsTextOfNode(element, "text").asString(),
+        "item ");
+
+    ElementHelper::SetAttributesAsText(element, "text", R"(text="item ")");
+    auto text = attributes.find("text");
+    ASSERT_NE(text, attributes.end());
+    EXPECT_EQ(text->second.StdString(), "item ");
+
+    raw->SetAttribute(base::String("text"), lepus::Value(42));
+    ElementHelper::SetAttributes(element, "title", "updated");
+    text = attributes.find("text");
+    ASSERT_NE(text, attributes.end());
+    EXPECT_EQ(text->second, lepus::Value(42));
+  }
+}
 
 TEST_F(ElementHelperTest, StyleTextParserTest) {
   std::unordered_multimap<std::string, lynx::devtool::CSSPropertyDetail>
