@@ -528,8 +528,8 @@ TEST_F(InspectorUIExecutorTest, GetBoxModelUsesLayoutOnlyOffsetSnapshotCase) {
   devtool::InspectorLayoutObjectInfo layout_only_node;
   layout_only_node.id = 12;
   layout_only_node.has_snapshot = true;
-  layout_only_node.border_bound_left_from_parent_padding_bound = 4;
-  layout_only_node.border_bound_top_from_parent_padding_bound = 6;
+  layout_only_node.offset_left = 4;
+  layout_only_node.offset_top = 6;
   query.layout_only_nodes.push_back(layout_only_node);
 
   query.transform_node.id = 13;

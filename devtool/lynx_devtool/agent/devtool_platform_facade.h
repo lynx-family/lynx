@@ -31,6 +31,7 @@ struct InspectorLayoutObjectInfo {
   int32_t id = 0;
   // Whether this object already carries a full layout snapshot.
   bool has_snapshot = false;
+  bool use_rendering_layout = false;
   double border_bound_width = 0;
   double border_bound_height = 0;
   double layout_padding_left = 0;
@@ -45,11 +46,12 @@ struct InspectorLayoutObjectInfo {
   double layout_margin_top = 0;
   double layout_margin_right = 0;
   double layout_margin_bottom = 0;
-  double border_bound_left_from_parent_padding_bound = 0;
-  double border_bound_top_from_parent_padding_bound = 0;
+  double offset_left = 0;
+  double offset_top = 0;
 };
 
-InspectorLayoutObjectInfo BuildLayoutObjectInfo(int32_t id, SLNode* layout_obj);
+InspectorLayoutObjectInfo BuildLayoutObjectInfo(int32_t id, SLNode* layout_obj,
+                                                bool use_rendering_layout);
 
 struct InspectorBoxModelQuery {
   // Layout info for the inspected element.
