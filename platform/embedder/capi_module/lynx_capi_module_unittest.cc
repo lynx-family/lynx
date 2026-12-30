@@ -91,18 +91,20 @@ struct TestInvocationState {
   }
 
   int invoke_count = 0;
+  bool is_mts = false;
   std::string method;
   std::vector<lepus::Value> arguments;
   std::vector<lynx_capi_module_callback_t> callbacks;
   Handler handler;
 };
 
-int32_t InvokeTestModule(void* opaque, const char* method_name,
+int32_t InvokeTestModule(void* opaque, bool is_mts, const char* method_name,
                          const lynx_value* arguments, size_t argument_count,
                          const lynx_capi_module_callback_t* callbacks,
                          size_t callback_count, lynx_value* result) {
   auto& state = *static_cast<TestInvocationState*>(opaque);
   ++state.invoke_count;
+  state.is_mts = is_mts;
   state.method = method_name;
   state.arguments.clear();
   for (size_t index = 0; index < argument_count; ++index) {
@@ -142,7 +144,8 @@ class LynxCapiModuleTest : public testing::Test {
   void CreateModule(lynx_view_builder_t& builder) {
     registry_ = std::make_shared<LynxCapiModuleRegistry>(
         std::move(builder.capi_modules));
-    module_ = LynxCapiModuleFactory(registry_).CreateModule("TestModule");
+    module_ = LynxCapiModuleFactory(registry_, /*is_mts=*/false)
+                  .CreateModule("TestModule");
     ASSERT_NE(module_, nullptr);
     module_->SetDelegate(delegate_);
   }
@@ -174,7 +177,9 @@ TEST_F(LynxCapiModuleTest, FindsMethodsAndReturnsUndefinedByDefault) {
   delegate_.reset();
   ASSERT_EQ(module_->GetMethodList().size(), 1u);
   EXPECT_EQ(module_->GetMethodList().at("call").args_count, 0u);
-  EXPECT_EQ(LynxCapiModuleFactory(registry_).CreateModule("missing"), nullptr);
+  EXPECT_EQ(LynxCapiModuleFactory(registry_, /*is_mts=*/false)
+                .CreateModule("missing"),
+            nullptr);
   auto response = module_->InvokeMethod("call", CreateArguments(), 0, {});
   ASSERT_TRUE(response.has_value());
   EXPECT_TRUE(response.value()->IsUndefined());
@@ -227,7 +232,7 @@ TEST_F(LynxCapiModuleTest, ForwardsActualArguments) {
 
 TEST_F(LynxCapiModuleTest, ReleasesUnretainedCallbacksOnInvocationError) {
   Register(2,
-           [](void* opaque, const char*, const lynx_value*, size_t,
+           [](void* opaque, bool, const char*, const lynx_value*, size_t,
               const lynx_capi_module_callback_t*, size_t callback_count,
               lynx_value*) -> int32_t {
              ++static_cast<TestInvocationState*>(opaque)->invoke_count;
@@ -383,13 +388,16 @@ TEST_F(LynxCapiModuleTest, CancelsQueuedAndRetainedCallbacksOnDetach) {
   EXPECT_EQ(lynx_native_module_callback_invoke(state_.callbacks[1].callback,
                                                nullptr, 0),
             0);
-  EXPECT_EQ(LynxCapiModuleFactory(registry_).CreateModule("TestModule"),
+  EXPECT_EQ(LynxCapiModuleFactory(registry_, /*is_mts=*/false)
+                .CreateModule("TestModule"),
             nullptr);
 }
 
 TEST_F(LynxCapiModuleTest, DestroyCancelsOnlyItsOwnRuntimeModule) {
   CreateCallback();
-  auto other = LynxCapiModuleFactory(registry_).CreateModule("TestModule");
+  EXPECT_FALSE(state_.is_mts);
+  auto other = LynxCapiModuleFactory(registry_, /*is_mts=*/true)
+                   .CreateModule("TestModule");
   other->SetDelegate(delegate_);
   delegate_->defer_callbacks = true;
   ASSERT_EQ(lynx_native_module_callback_invoke(handle(), nullptr, 0), 1);
@@ -402,6 +410,7 @@ TEST_F(LynxCapiModuleTest, DestroyCancelsOnlyItsOwnRuntimeModule) {
   EXPECT_TRUE(
       other->InvokeMethod("call", CreateArguments({lepus::Value(1)}), 1, {})
           .has_value());
+  EXPECT_TRUE(state_.is_mts);
 }
 
 TEST_F(LynxCapiModuleTest, ConcurrentCallbackCallsAcceptOnlyOne) {
@@ -603,7 +612,7 @@ TEST_P(LynxCapiModuleLepusNGTest, HostCanSkipBorrowedNestedFunctions) {
   object.SetProperty("id", lepus::Value(7));
   Register(
       1,
-      [](void* opaque, const char*, const lynx_value* args, size_t,
+      [](void* opaque, bool, const char*, const lynx_value* args, size_t,
          const lynx_capi_module_callback_t*, size_t, lynx_value*) -> int32_t {
         ++static_cast<TestInvocationState*>(opaque)->invoke_count;
         lynx_value field{};
@@ -630,7 +639,7 @@ TEST_P(LynxCapiModuleLepusNGTest, HostCanSkipBorrowedNestedFunctions) {
 INSTANTIATE_TEST_SUITE_P(GCAndRefCounted, LynxCapiModuleLepusNGTest,
                          testing::Bool());
 
-int32_t InvokeEmpty(void*, const char*, const lynx_value*, size_t,
+int32_t InvokeEmpty(void*, bool, const char*, const lynx_value*, size_t,
                     const lynx_capi_module_callback_t*, size_t, lynx_value*) {
   return LYNX_CAPI_MODULE_SUCCESS;
 }
@@ -729,7 +738,7 @@ TEST(LynxCapiModuleRegistrationTest,
   const lynx_capi_module_method_t method{"call", 0};
   ASSERT_EQ(lynx_view_builder_register_capi_module(
                 &builder, "Module", &method, 1,
-                [](void* opaque, const char*, const lynx_value*, size_t,
+                [](void* opaque, bool, const char*, const lynx_value*, size_t,
                    const lynx_capi_module_callback_t*, size_t,
                    lynx_value*) -> int32_t {
                   auto& state = *static_cast<State*>(opaque);
@@ -747,7 +756,8 @@ TEST(LynxCapiModuleRegistrationTest,
             LYNX_CAPI_MODULE_SUCCESS);
   auto registry =
       std::make_shared<LynxCapiModuleRegistry>(std::move(builder.capi_modules));
-  auto module = LynxCapiModuleFactory(registry).CreateModule("Module");
+  auto module =
+      LynxCapiModuleFactory(registry, /*is_mts=*/true).CreateModule("Module");
   auto delegate = std::make_shared<TestModuleDelegate>();
   module->SetDelegate(delegate);
   std::thread invoker([&] {

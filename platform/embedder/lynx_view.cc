@@ -252,7 +252,7 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
         if (view->capi_module_registry) {
           manager->SetModuleFactory(
               std::make_unique<lynx::embedder::LynxCapiModuleFactory>(
-                  view->capi_module_registry));
+                  view->capi_module_registry, /*is_mts=*/true));
         }
 #endif
         auto factory =
@@ -292,16 +292,17 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
 #if ENABLE_EMBEDDER_LITE
   const auto* platform = builder->platform_module_factories;
   if (view->capi_module_registry || platform) {
-    auto install_capi = [view](lynx::pub::LynxNativeModuleManager& manager) {
+    auto install_capi = [view](lynx::pub::LynxNativeModuleManager& manager,
+                               bool is_mts) {
       if (view->capi_module_registry) {
         manager.SetModuleFactory(
             std::make_unique<lynx::embedder::LynxCapiModuleFactory>(
-                view->capi_module_registry));
+                view->capi_module_registry, is_mts));
       }
     };
     settings.native_module_manager_creator = [install_capi, platform] {
       auto manager = std::make_unique<lynx::pub::LynxNativeModuleManager>();
-      install_capi(*manager);
+      install_capi(*manager, /*is_mts=*/true);
       if (platform) {
         manager->SetPlatformModuleFactory(platform->mts);
       }
@@ -309,7 +310,7 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
     };
     runtime_proxy_callback = [install_capi, platform](auto, auto, auto manager,
                                                       const auto&) {
-      install_capi(*manager);
+      install_capi(*manager, /*is_mts=*/false);
       if (platform) {
         manager->SetPlatformModuleFactory(platform->bts);
       }
