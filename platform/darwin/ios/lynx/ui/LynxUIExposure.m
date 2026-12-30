@@ -103,6 +103,7 @@
 @property(nonatomic) NSMutableSet<LynxUIExposureDetail *> *appearSet;
 // The frame of LynxView in last runloop.
 @property(nonatomic) CGRect lynxViewOldFrame;
+@property(nonatomic) NSMapTable<UIView *, NSValue *> *transferFrames;
 // Be in charge of executing callback to modify the flag when the UI has changed.
 @property(nonatomic) LynxGlobalObserver *observer;
 // The flag that reflects whether the UI has changed.
@@ -371,23 +372,43 @@
       [[ui getParent].view convertRect:[ui.view.layer presentationLayer].frame toView:nil];
   */
   // if ui's height == 0 || ui's width == 0, return NO, see issue:#7731
-  if (ui.frame.size.width == 0 || ui.frame.size.height == 0) {
+  if (!ui.touchEventSourceView && CGRectIsEmpty(ui.frame)) {
     return NO;
   }
 
   LynxUI *parent = ui;
+  LynxUI *exposureRoot = _rootUI;
   NSMutableArray<LynxUI *> *parentAry = [NSMutableArray new];
   BOOL isInOverlay = NO;
   while (parent != nil && parent != _rootUI) {
+    UIView *wrapper = parent.touchEventSourceView;
+    if (wrapper != nil) {
+      CGRect bounds = wrapper.bounds;
+      if (_enableCheckExposureOptimize && ![_transferFrames objectForKey:wrapper]) {
+        if (!_transferFrames) {
+          _transferFrames = [NSMapTable weakToStrongObjectsMapTable];
+        }
+        CGRect frame = [wrapper convertRect:bounds toView:nil];
+        [_transferFrames setObject:[NSValue valueWithCGRect:frame] forKey:wrapper];
+      }
+      if (wrapper.window == nil || wrapper.superview == parent.view || CGRectIsEmpty(bounds)) {
+        return NO;
+      }
+    }
     if (![parent isVisible]) {
       return NO;
+    }
+    if (wrapper != nil) {
+      exposureRoot = parent;
+      break;
     }
     if (parent.enableExposureUIClip == kLynxEventPropEnable ||
         (parent.enableExposureUIClip == kLynxEventPropUndefined && [parent isScrollContainer])) {
       [parentAry addObject:parent];
     }
     LynxUI *uiParent = parent.parent;
-    while (uiParent.view != nil && ![parent.view isDescendantOfView:uiParent.view]) {
+    while (uiParent.view != nil && !uiParent.touchEventSourceView &&
+           ![parent.view isDescendantOfView:uiParent.view]) {
       uiParent = uiParent.parent;
     }
     if ([parent isOverlay]) {
@@ -416,7 +437,7 @@
     return NO;
   }
 
-  CGRect frameOfRootUIInWindow = [_rootUI getBoundingClientRectToScreen];
+  CGRect frameOfRootUIInWindow = [exposureRoot getBoundingClientRectToScreen];
   CGRect borderOfExposureScreen = [self borderOfExposureScreen:ui];
   BOOL isIntersectWithRoot = !isInOverlay ? [self checkIntersect:frameOfUIInWindow
                                                        otherRect:frameOfRootUIInWindow
@@ -434,11 +455,18 @@
 - (void)isLynxViewChanged:(CADisplayLink *)sender {
   CGRect lynxViewNewFrame = [_rootUI.rootView convertRect:_rootUI.rootView.bounds toView:nil];
 
-  // It means LynxView doesn't change when the new frame is equal to the old frame.
   if (CGRectEqualToRect(_lynxViewOldFrame, lynxViewNewFrame)) {
-    _lynxViewOldFrame = lynxViewNewFrame;
-    // There is no need to detect exposure when LynxView haven't changed.
-    return;
+    BOOL changed = NO;
+    for (UIView *wrapper in _transferFrames) {
+      CGRect frame = [wrapper convertRect:wrapper.bounds toView:nil];
+      if (!CGRectEqualToRect([_transferFrames objectForKey:wrapper].CGRectValue, frame)) {
+        changed = YES;
+        break;
+      }
+    }
+    if (!changed) {
+      return;
+    }
   }
   _lynxViewOldFrame = lynxViewNewFrame;
 
@@ -475,6 +503,7 @@
 }
 
 - (void)ExecExposureTask {
+  [_transferFrames removeAllObjects];
   // step 1: select UI in the screen from all exposured UI
   for (LynxUIExposureDetail *detail in [_exposedLynxUIMap allValues]) {
     if (detail.ui != nil) {

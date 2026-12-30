@@ -98,6 +98,11 @@ public class UITransfer extends UIGroup<TransferHostView> {
   }
 
   @Override
+  public boolean isVisible() {
+    return mWrapperView != null && mWrapperView.isShown() && mWrapperView.getAlpha() >= 0.01f;
+  }
+
+  @Override
   public ViewGroup getChildViewGroup() {
     return mWrapperView;
   }
