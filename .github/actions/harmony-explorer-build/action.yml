@@ -2,14 +2,28 @@ name: build harmony explorer
 
 description: build harmony explorer hap
 
+inputs:
+  atime-context-path:
+    description: Optional Atime check context for CI access collection
+    required: false
+    default: ''
+
 runs:
   using: composite
   steps:
+    - name: Atime Snapshot
+      id: atime_snapshot
+      if: inputs.atime-context-path != ''
+      uses: ./lynx/.github/actions/atime-job-filter
+      with:
+        phase: snapshot
+        context-path: ${{ inputs.atime-context-path }}
     - name: Install Common Dependencies
       uses: ./lynx/.github/actions/common-deps
       with:
         cache-key-prefix: '-container'
     - name: Build Explorer App
+      id: build_app
       shell: bash
       working-directory: lynx
       run: |-
@@ -23,3 +37,9 @@ runs:
       with:
         name: harmony-lynx-explorer
         path: '${{ github.workspace }}/lynx/explorer/harmony/lynx_explorer/build/default/outputs/default/lynx_explorer-default-unsigned.hap'
+    - name: Atime Collect
+      if: success() && steps.build_app.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+      uses: ./lynx/.github/actions/atime-job-filter
+      with:
+        phase: collect
+        context-path: ${{ steps.atime_snapshot.outputs.context-path }}
