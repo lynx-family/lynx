@@ -8,6 +8,7 @@
 #include "clay/flow/layers/layer_state_stack.h"
 
 #include <algorithm>
+#include <type_traits>
 #include <utility>
 
 #include "clay/flow/layers/layer.h"
@@ -17,6 +18,38 @@
 #include "clay/gfx/rendering_backend.h"
 
 namespace clay {
+
+namespace {
+
+template <typename T, typename = void>
+struct HasSaveBackdropLayer : std::false_type {};
+
+template <typename T>
+struct HasSaveBackdropLayer<
+    T,
+    std::void_t<decltype(std::declval<T*>()->SaveBackdropLayer(
+        std::declval<const skity::Rect&>(), std::declval<const skity::Paint&>(),
+        std::declval<GrImageFilterPtr>()))>> : std::true_type {};
+
+template <typename CanvasT>
+std::enable_if_t<HasSaveBackdropLayer<CanvasT>::value, bool>
+TrySaveBackdropLayer(CanvasT* canvas, const skity::Rect& bounds,
+                     const skity::Paint& paint, const ImageFilter* backdrop) {
+  if (!backdrop) {
+    return false;
+  }
+  canvas->SaveBackdropLayer(bounds, paint, backdrop->gr_object());
+  return true;
+}
+
+template <typename CanvasT>
+std::enable_if_t<!HasSaveBackdropLayer<CanvasT>::value, bool>
+TrySaveBackdropLayer(CanvasT*, const skity::Rect&, const skity::Paint&,
+                     const ImageFilter*) {
+  return false;
+}
+
+}  // namespace
 
 // ==============================================================
 // Delegate subclasses
@@ -175,6 +208,9 @@ class SkityCanvasDelegate : public LayerStateStack::Delegate {
     TRACE_EVENT("clay", "Canvas::saveLayer");
     skity::Paint paint;
     attributes.fill(paint, blend_mode);
+    if (TrySaveBackdropLayer(canvas_, bounds, paint, backdrop)) {
+      return;
+    }
     canvas_->SaveLayer(bounds, paint);
   }
   void restore() override { canvas_->Restore(); }
