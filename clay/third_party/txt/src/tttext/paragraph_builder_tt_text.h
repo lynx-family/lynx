@@ -26,6 +26,8 @@ class ParagraphBuilderTTText : public ParagraphBuilder {
 
   ~ParagraphBuilderTTText() override;
 
+  bool UsesTTText() const override { return true; }
+
   void PushStyle(const TextStyle& style) override;
   void Pop() override;
   const TextStyle& PeekStyle() override;

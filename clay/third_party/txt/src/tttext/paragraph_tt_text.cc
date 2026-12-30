@@ -349,6 +349,31 @@ const char* ParagraphTTText::GetSingleLineGeometryRejectionReason(
   return nullptr;
 }
 
+std::optional<skity::Rect> ParagraphTTText::GetReferenceGlyphBounds() const {
+  if (!region_ || CharacterCount() != 1 || ContentString(0, 1) != "x") {
+    return std::nullopt;
+  }
+  const textra_text_range_t reference{0, 1};
+  textra_text_range_t line{};
+  if (textra_text_line_get_char_range(region_.get(), 0, &line) !=
+          TEXTRA_STATUS_OK ||
+      line.start != reference.start || line.end != reference.end) {
+    return std::nullopt;
+  }
+  // Only request ink bounds for the single reference glyph. General ranges
+  // can contain runs without glyphs that older Textra libraries cannot handle.
+  textra_rect_t bounds{};
+  if (textra_text_line_get_bounds(region_.get(), 0, &reference, true,
+                                  &bounds) != TEXTRA_STATUS_OK ||
+      !std::isfinite(bounds.left) || !std::isfinite(bounds.top) ||
+      !std::isfinite(bounds.right) || !std::isfinite(bounds.bottom) ||
+      bounds.right <= bounds.left || bounds.bottom <= bounds.top) {
+    return std::nullopt;
+  }
+  return skity::Rect::MakeLTRB(bounds.left, bounds.top, bounds.right,
+                               bounds.bottom);
+}
+
 void ParagraphTTText::Layout(double width) {
   region_.reset();
   line_metrics_.clear();

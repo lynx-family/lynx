@@ -61,6 +61,7 @@ class TextRender {
   // support vertical-align attribute (only in skia)
   void ReprocessAttributeIfNeeded(double layout_width);
 #endif
+  void ResolveTTTextPlaceholderAlignment(double layout_width);
   std::shared_ptr<txt::Paragraph> LayoutXCharacter(double layout_width,
                                                    const TextStyle& style);
   float GetMaxFontSize();

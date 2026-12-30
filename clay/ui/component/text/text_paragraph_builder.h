@@ -26,6 +26,8 @@ class TextParagraphBuilder {
       bool use_skia, const std::optional<TextStyle>& paragraph_style);
   ~TextParagraphBuilder();
 
+  bool UsesTTText() const { return builder_->UsesTTText(); }
+
   void PushStyle(const TextStyle& style);
   void Pop();
   void AddText(const std::u16string& text);

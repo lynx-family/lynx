@@ -18,6 +18,7 @@
 #ifndef CLAY_THIRD_PARTY_TXT_SRC_TXT_PARAGRAPH_H_
 #define CLAY_THIRD_PARTY_TXT_SRC_TXT_PARAGRAPH_H_
 
+#include <optional>
 #include <vector>
 
 #include "clay/third_party/txt/src/txt/font_run_metrics.h"
@@ -187,6 +188,11 @@ class Paragraph {
   // first line. Returns false when the backend cannot resolve them.
   // Read-only: implementations must not mutate layout or styles.
   virtual bool GetFontRunMetrics(FontRunMetrics& /*metrics*/) { return false; }
+
+  // Ink bounds of a paragraph containing only the reference glyph "x".
+  virtual std::optional<skity::Rect> GetReferenceGlyphBounds() const {
+    return std::nullopt;
+  }
 
   // Returns range boxes for layout and inline text decorations.
   virtual std::vector<TextBox> GetRectsForLayoutRange(size_t start,

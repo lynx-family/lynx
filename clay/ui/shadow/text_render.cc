@@ -505,6 +505,7 @@ std::unique_ptr<txt::Paragraph> TextRender::LayoutParagraph(
 #ifndef CLAY_ENABLE_TTTEXT
   ReprocessAttributeIfNeeded(layout_width);
 #endif
+  const double reference_layout_width = layout_width;
   auto text_style = measure_node_->text_style_.value();
   if (text_style.white_space == WhiteSpace::kNoWrap) {
     text_style.max_lines = 1;
@@ -523,6 +524,9 @@ std::unique_ptr<txt::Paragraph> TextRender::LayoutParagraph(
         text_style.text_direction.value_or(TextDirection::kLtr);
   }
   auto builder = std::make_unique<TextParagraphBuilder>(true, text_style);
+  if (builder->UsesTTText()) {
+    ResolveTTTextPlaceholderAlignment(reference_layout_width);
+  }
   LayoutContextText context_text;
   if (measure_node_->max_length_.has_value()) {
     context_text.SetMaxLength(measure_node_->max_length_.value());
@@ -692,6 +696,88 @@ void TextRender::ReprocessAttributeIfNeeded(double layout_width) {
   }
 }
 #endif
+
+void TextRender::ResolveTTTextPlaceholderAlignment(double layout_width) {
+  std::vector<ShadowNode*> placeholders;
+  float reference_font_size = measure_node_->text_style_->font_size.value();
+  const auto collect = [&](auto&& self, ShadowNode* node) -> void {
+    for (auto* child : node->GetChildren()) {
+      if (child->IsInlineViewShadowNode()) {
+        static_cast<InlineViewShadowNode*>(child)->ResetBaselineOffset();
+        placeholders.push_back(child);
+      } else if (child->IsInlineImageShadowNode()) {
+        static_cast<InlineImageShadowNode*>(child)->ResetBaselineOffset();
+        placeholders.push_back(child);
+      } else if (child->IsBaseTextShadowNode()) {
+        child->EnsureDefaultStyle();
+        reference_font_size = std::max(reference_font_size,
+                                       child->text_style_->font_size.value());
+        self(self, child);
+      }
+    }
+  };
+  collect(collect, measure_node_);
+
+  std::optional<FontMetrics> reference_metrics;
+  bool reference_metrics_attempted = false;
+  for (auto* child : placeholders) {
+    const auto align = child->GetVerticalAlign();
+    if (!align) {
+      continue;
+    }
+    if (align->type == kVerticalAlignDefault ||
+        align->type == kVerticalAlignBaseline) {
+      child->SetBaselineOffset(0.0);
+      continue;
+    }
+    if (align->type == kVerticalAlignLength) {
+      child->SetBaselineOffset(align->length);
+      continue;
+    }
+    if (!reference_metrics_attempted) {
+      reference_metrics_attempted = true;
+      TextStyle style = measure_node_->text_style_.value();
+      // Use the largest text size in the subtree as the reference.
+      style.font_size = reference_font_size;
+      style.align_type = kVerticalAlignBaseline;
+      style.baseline_shift = 0.f;
+      auto paragraph = LayoutXCharacter(layout_width, style);
+      const auto& lines = paragraph->GetLineMetrics();
+      const auto glyph = paragraph->GetReferenceGlyphBounds();
+      if (!lines.empty() && glyph) {
+        const auto& line = lines.front();
+        const float line_height = style.line_height.value_or(
+            static_cast<float>(line.ascent + line.descent));
+        txt::FontRunMetrics font_metrics;
+        const bool has_x_height = paragraph->GetFontRunMetrics(font_metrics) &&
+                                  font_metrics.x_height_available &&
+                                  std::isfinite(font_metrics.x_height) &&
+                                  font_metrics.x_height > 0.f;
+        reference_metrics =
+            FontMetrics{-line.ascent,
+                        line.descent,
+                        has_x_height ? font_metrics.x_height : glyph->Height(),
+                        line_height,
+                        0.f,
+                        static_cast<float>(paragraph->GetHeight()),
+                        glyph->Top(),
+                        glyph->Bottom()};
+      }
+    }
+    if (!reference_metrics) {
+      continue;
+    }
+    if (child->IsInlineImageShadowNode()) {
+      child->UpdateLayoutStylesFromLynx();
+    }
+    // Inline view measurement already includes its margins.
+    const double height =
+        child->IsInlineViewShadowNode()
+            ? child->Height()
+            : child->Height() + child->MarginTop() + child->MarginBottom();
+    child->SetBaselineOffset(*reference_metrics, 0, -height);
+  }
+}
 
 std::shared_ptr<txt::Paragraph> TextRender::LayoutXCharacter(
     double layout_width, const TextStyle& style) {

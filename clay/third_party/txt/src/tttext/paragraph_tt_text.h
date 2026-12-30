@@ -63,6 +63,9 @@ class ParagraphTTText : public Paragraph {
 
   bool DidExceedMaxLines() override;
 
+  // Ink bounds in paragraph coordinates for a single reference "x".
+  std::optional<skity::Rect> GetReferenceGlyphBounds() const override;
+
   void Layout(double width) override;
 
   // Returns nullptr when the current line geometry fits width, otherwise a
