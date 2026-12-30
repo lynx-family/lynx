@@ -13,6 +13,7 @@
 #include <memory>
 #include <skity/effect/mask_filter.hpp>
 #include <skity/effect/shader.hpp>
+#include <skity/graphic/path_builder.hpp>
 #include <skity/render/canvas.hpp>
 #include <skity/text/font.hpp>
 #include <skity/text/text_blob.hpp>
@@ -135,10 +136,11 @@ class SkityCanvas {
       };
       api.draw_path = [](void* ctx, const textra_path_t* source_path,
                          const textra_paint_t* source) {
-        skity::Path path;
-        auto status = AppendPath(path, source_path);
+        skity::PathBuilder builder;
+        auto status = AppendPath(builder, source_path);
         if (status != TEXTRA_STATUS_OK)
           return status;
+        const auto path = builder.Detach();
         return DrawShape(source, [&](const skity::Paint& paint) {
           Canvas(ctx).DrawPath(path, paint);
         });
@@ -146,8 +148,9 @@ class SkityCanvas {
       api.draw_arc_to = [](void* ctx, float x, float y, float mx, float my,
                            float ex, float ey, float radius,
                            const textra_paint_t* source) {
-        skity::Path path;
-        path.MoveTo(x, y).ArcTo(mx, my, ex, ey, radius);
+        skity::PathBuilder builder;
+        builder.MoveTo(x, y).ArcTo(mx, my, ex, ey, radius);
+        const auto path = builder.Detach();
         return DrawShape(source, [&](const skity::Paint& paint) {
           Canvas(ctx).DrawPath(path, paint);
         });
@@ -176,7 +179,7 @@ class SkityCanvas {
     return TEXTRA_STATUS_OK;
   }
 
-  static textra_status_t AppendPath(skity::Path& path,
+  static textra_status_t AppendPath(skity::PathBuilder& path,
                                     const textra_path_t* source) {
     if (!source)
       return TEXTRA_STATUS_INVALID_ARGUMENT;
