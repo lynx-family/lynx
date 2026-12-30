@@ -1,4 +1,4 @@
-# Map View Spec (Clay Android and iOS)
+# Map View Spec
 
 This document defines how the map stack reuses the generic native-view contract
 from `native_view_spec.md`.
@@ -27,6 +27,8 @@ Reused wrapped classes:
 - Android `LynxMapMarker`
 - iOS `BDXLynxMapNG`
 - iOS `BDXLynxMapMarkerNG`
+- Harmony `UIMapView`
+- Harmony `UIMapMarker`
 
 Reused contracts:
 
@@ -61,7 +63,7 @@ Current implementation details:
 - Android and iOS C++ `InternalPlatformViewTags` reserve `x-map-ng`; Android
   and iOS register `x-map-marker-ng` in the C++ Clay element registry
 - `x-map-ng` creates the default `NativeView`
-- `x-map-marker-ng` creates `MapMarkerView`, a marker-specific `NativeView`
+- On Android and iOS, `x-map-marker-ng` creates `MapMarkerView`, a marker-specific `NativeView`
   subclass whose render object is excluded from normal frame layer-tree
   attachment
 - `x-map-ng` is intentionally omitted from `InternalPlatformViewShadowNodeTags`
@@ -69,6 +71,27 @@ Current implementation details:
   layout nodes instead of custom-measurable shadow-node leaves
 - `LynxMapView` accepts both legacy Android map event names and Clay-side map
   event names, then emits whichever name was actually bound
+
+On Harmony, `x-map-ng` resolves to `UIMapView` and `x-map-marker-ng` resolves
+to `UIMapMarker`. Its registered factory configures a plain `NativeView` as
+a detached repaint boundary. Input skips the entire marker subtree, so the map
+receives the event. Snapshot viewport calculation is shared with Android and iOS.
+
+`ClayPluginManager` binds the marker through `UIGroup.insertChildUI` /
+`removeChildUI` after both wrapped UIs are available, and detaches/reattaches
+it with native-view attach lifecycle. The marker reuses Harmony's existing
+`PlatformViewRasterSnapshotProvider` via `IContext.requestRasterSnapshot(sign)`
+and applies the resulting `PixelMap` through the existing Harmony map adapter.
+The marker completes each snapshot before capturing again and keeps one
+trailing request when updates arrive during capture. Anchor offsets use the
+logical viewport derived from the applied `PixelMap` dimensions divided by
+display density, including any single-axis crop.
+
+Moving or detaching a marker removes its previous map instance. Late creation
+results from the previous attachment are discarded. Each explicit refresh
+completes after its image is applied, or fails if capture, application, or
+attachment is unsuccessful. Coalesced requests keep their individual completion
+callbacks.
 
 ## 3. Structural Model
 
@@ -123,7 +146,7 @@ Android and iOS C++ tag policy keeps both map nodes without
 
 - `ViewRegistry::CreateView(...)` creates `NativeView` for `x-map-ng` through
   `InternalPlatformViewTags`
-- the Clay element registry creates `MapMarkerView` for `x-map-marker-ng`
+- the Clay element registry creates the platform's marker view for `x-map-marker-ng`
 - `ViewRegistry::CreateShadowNode(...)` returns no shadow node for both tags
 - `ViewRegistry::GetTagInfo(...)` reports them as normal layout nodes instead
   of custom layout nodes
@@ -325,9 +348,8 @@ platform-view attachment behavior.
 
 ### 6.5 Clay marker layer-tree policy
 
-`x-map-marker-ng` is created as `MapMarkerView`, a `NativeView` subclass whose
-native-view lifecycle is unchanged. Its only render difference is that
-`MapMarkerView` marks its normal `RenderExternalContent` render object as
+The marker keeps the normal `NativeView` lifecycle. Its factory or
+constructor marks its normal `RenderExternalContent` render object as
 excluded from normal frame layer-tree attachment through
 `RenderObject::SetShouldBuildIntoLayerTree(false)`. The root still
 owns a normal repaint-boundary offset layer so `PageView::MakeRasterSnapshot`
@@ -336,10 +358,9 @@ attaching that layer to the parent layer.
 
 Implementation boundary:
 
-- `clay_elements.cc` registers `x-map-marker-ng` as `MapMarkerView` on Android
-  and iOS only, with no shadow node; other internal native-view tags still
-  create `NativeView`
-- `MapMarkerView` uses the normal `NativeView` constructor, then sets
+- `clay_elements.cc` registers `x-map-marker-ng` without a shadow node.
+  Android and iOS use `MapMarkerView`; Harmony uses the snapshot-only factory.
+- Both paths use the normal `NativeView` constructor, then set
   `RenderObject::SetShouldBuildIntoLayerTree(false)`, so attach, detach,
   layout, insert, nodeReady, platform methods, and snapshot-provider
   installation keep the native-view behavior
@@ -596,6 +617,16 @@ already present. The wrapped `BDXLynxMapMarkerNG` keeps this refresh as an
 idempotent readiness check so the map insertion and marker annotation setters do
 not depend on the short retry window in `LynxClayCustomBehaviorSupport`.
 
+On Harmony, `UIMapMarker` refreshes its snapshot on attachment, annotation
+updates, layout changes, and explicit `refreshMarker` calls through Harmony's
+existing `PlatformViewRasterSnapshotProvider`, matching Android and iOS without
+a separate subtree-paint observer. All refresh triggers share the same
+serialized snapshot queue. An explicit `refreshMarker` call completes after the
+SDK applies its icon and the marker updates its anchor from that snapshot's
+logical viewport. Detaching the marker fails outstanding calls and removes the
+SDK marker by handle. Creation results that arrive after an owner change are
+removed through the original map.
+
 ### 8.4 Retry policy
 
 If snapshot data is not ready yet:
@@ -651,8 +682,8 @@ This preserves backward compatibility for non-Clay or mixed environments.
 - marker bitmap generation must not block the first nodeReady frame.
 - Android platform `canDraw=false` must suppress duplicate platform-layer
   marker rendering without removing the underlying lifecycle or sizing path.
-- `x-map-marker-ng` must be created as `MapMarkerView` through the Clay element
-  registry, not as a tagged special case inside `ViewRegistry` or the generic
+- `x-map-marker-ng` must be created through the Clay element registry,
+  not as a tagged special case inside `ViewRegistry` or the generic
   `NativeView` constructor.
 - marker snapshot render objects must suppress normal-scene Clay leakage by
   skipping parent layer attachment without suppressing

@@ -106,7 +106,8 @@ bool NativeView::ShouldIgnoreForTouchHitTest(int platform_try_hit_id) const {
 }
 
 bool NativeView::HitTest(const PointerEvent& event, HitTestResult& result) {
-  if (IsTouchLikePointerDevice(event.device) && ShouldIgnoreForTouchHitTest()) {
+  if (exclude_from_hit_testing_ || (IsTouchLikePointerDevice(event.device) &&
+                                    ShouldIgnoreForTouchHitTest())) {
     return false;
   }
   return BaseView::HitTest(event, result);
@@ -115,7 +116,8 @@ bool NativeView::HitTest(const PointerEvent& event, HitTestResult& result) {
 BaseView* NativeView::GetTopViewToAcceptEvent(const FloatPoint& position,
                                               FloatPoint* relative_position,
                                               int platform_try_hit_id) {
-  if (ShouldIgnoreForTouchHitTest(platform_try_hit_id)) {
+  if (exclude_from_hit_testing_ ||
+      ShouldIgnoreForTouchHitTest(platform_try_hit_id)) {
     return nullptr;
   }
   return BaseView::GetTopViewToAcceptEvent(position, relative_position,

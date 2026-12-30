@@ -35,6 +35,8 @@ class NativeView : public WithTypeInfo<NativeView, BaseView>,
   void OnDetachFromTree() override;
   void OnLayoutFinish();
   void OnNodeReady() override;
+  // A snapshot-only view and its descendants must never intercept input.
+  void ExcludeFromHitTesting() { exclude_from_hit_testing_ = true; }
   bool HitTest(const PointerEvent& event, HitTestResult& result) override;
   BaseView* GetTopViewToAcceptEvent(const FloatPoint& position,
                                     FloatPoint* relative_position,
@@ -107,6 +109,7 @@ class NativeView : public WithTypeInfo<NativeView, BaseView>,
   bool is_editing_ = false;
   bool is_available_ = false;
   bool ignore_for_touch_hit_test_ = false;
+  bool exclude_from_hit_testing_ = false;
 #if OS_IOS
   bool has_layout_finished_ = false;
   // Pending platform focus is kept outside staging_attrs_ until it can be
