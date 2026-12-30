@@ -21,13 +21,16 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (BOOL)DispatchPlatformInputEvent:(NSArray*)iEventData withData:(NSArray*)fEventData;
 - (nullable LynxUI*)platformTouchTarget;
+- (nullable LynxUI*)platformTouchTargetForRoot:(NSInteger)rootSign;
 - (BOOL)isRawInputEnabled;
 - (void)notifyInputRootStateChanged:(NSInteger)rootSign
                            attached:(BOOL)attached
                             focused:(BOOL)focused;
 - (void)DispatchPlatformLongPress;
+- (void)DispatchPlatformLongPressForRoot:(NSInteger)rootSign;
 - (void)DispatchPlatformTap;
 - (void)DispatchPlatformTap:(BOOL)allowTap;
+- (void)DispatchPlatformTap:(BOOL)allowTap forRoot:(NSInteger)rootSign;
 - (void)SetPlatformEventRootActive:(NSInteger)rootSign active:(BOOL)active;
 - (void)SetPlatformEventRootOffset:(NSInteger)rootSign
                            offsetX:(CGFloat)offsetX
@@ -36,6 +39,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (LynxPlatformEventBehavior)HitTestAndCachePlatformEventBehavior:(NSInteger)rootSign
                                                             point:(CGPoint)point;
 - (NSArray<NSNumber*>*)GetCachedConsumeSlideEventAngles;
+- (NSArray<NSNumber*>*)GetCachedConsumeSlideEventAnglesForRoot:(NSInteger)rootSign;
 
 @end
 

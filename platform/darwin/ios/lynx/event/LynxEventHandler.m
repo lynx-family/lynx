@@ -700,7 +700,7 @@ static const NSInteger kLynxFragmentLayerDefaultRootSign = 10;
   if (_isFragmentLayerRendererOn) {
     if (sender.state == UIGestureRecognizerStateRecognized) {
       LynxTemplateRender* templateRender = ((LynxView*)_uiOwner.uiContext.rootView).templateRender;
-      [templateRender DispatchPlatformTap];
+      [templateRender DispatchPlatformTap:YES forRoot:self.eventRootSign];
     }
     return;
   }
@@ -787,13 +787,13 @@ static const NSInteger kLynxFragmentLayerDefaultRootSign = 10;
     LynxTemplateRender* templateRender = ((LynxView*)_uiOwner.uiContext.rootView).templateRender;
     if (sender.state == UIGestureRecognizerStateBegan) {
       _longPressPoint = [sender locationInView:_rootView];
-      [templateRender DispatchPlatformLongPress];
+      [templateRender DispatchPlatformLongPressForRoot:self.eventRootSign];
     } else if (sender.state == UIGestureRecognizerStateChanged) {
       [self updateLongPressPointForMove:[sender locationInView:_rootView]];
     } else if (sender.state == UIGestureRecognizerStateEnded) {
       BOOL allowTap = _longPressPoint.x != -FLT_MAX;
       _longPressPoint = CGPointMake(-FLT_MAX, -FLT_MAX);
-      [templateRender DispatchPlatformTap:allowTap];
+      [templateRender DispatchPlatformTap:allowTap forRoot:self.eventRootSign];
     } else if (sender.state == UIGestureRecognizerStateCancelled ||
                sender.state == UIGestureRecognizerStateFailed) {
       _longPressPoint = CGPointMake(-FLT_MAX, -FLT_MAX);
@@ -1454,6 +1454,9 @@ static const NSInteger kLynxFragmentLayerDefaultRootSign = 10;
 
 - (NSInteger)eventRootSign {
   if (_rootUI == nil) {
+    if (_dispatchTouchEventInCurrentLynxPageOnly) {
+      return -1;
+    }
     _rootUI = (LynxUI*)_uiOwner.rootUI;
   }
   return _rootUI != nil ? _rootUI.sign : kLynxFragmentLayerDefaultRootSign;

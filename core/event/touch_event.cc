@@ -4,6 +4,7 @@
 
 #include "core/event/touch_event.h"
 
+#include <algorithm>
 #include <atomic>
 #include <utility>
 
@@ -17,6 +18,23 @@ namespace event {
 static std::atomic<int64_t> g_unique_touch_event_id_{0};
 static int64_t GetNextUniqueTouchEventID() {
   return g_unique_touch_event_id_.fetch_add(1, std::memory_order_relaxed);
+}
+
+fml::RefPtr<lepus::CArray> TouchEventState::EndTouches(
+    const base::Vector<int>& pointer_ids) {
+  BASE_STATIC_STRING_DECL(kIdentifier, "identifier");
+  auto previous = std::move(current_touches).Array();
+  auto remaining = lepus::CArray::Create();
+  for (size_t index = 0; index < previous->size(); ++index) {
+    const auto& touch = previous->get(index);
+    const auto id = touch.Table()->GetValue(kIdentifier).Number();
+    if (std::find(pointer_ids.begin(), pointer_ids.end(), id) ==
+        pointer_ids.end()) {
+      remaining->push_back(touch);
+    }
+  }
+  current_touches = lepus::Value(std::move(remaining));
+  return previous;
 }
 
 TouchEvent::TouchEvent(const std::string& event_name, float x, float y,
@@ -169,7 +187,9 @@ void TouchEvent::HandleEventCustomDetail() {
     auto changed_touches = lepus::CArray::Create();
     lepus::Value touches_with_deleted;
     if (enable_multi_touch_params_compatible && type_ == EVENT_TOUCH_END) {
-      touches_with_deleted = lepus::Value::Clone(state->current_touches);
+      touches_with_deleted = lepus::Value::Clone(
+          touches_before_end_ ? lepus::Value(touches_before_end_)
+                              : state->current_touches);
     }
     for (const auto& target_touches : *(targets_touches_.Table())) {
       if (target_touches.second.IsArray()) {
@@ -203,6 +223,9 @@ void TouchEvent::HandleEventCustomDetail() {
 
           auto touch_value = lepus_value(std::move(touch));
           changed_touches->push_back(touch_value);
+          if (touches_before_end_) {
+            continue;
+          }
 
           // Find whether this touch's identifier is in current_touches_. If
           // it isn't in current_touches_, then insert it, or modify or delete
@@ -253,7 +276,8 @@ void TouchEvent::HandleEventCustomDetail() {
     dict.get()->SetValue(kDetail, std::move(detail));
 
     auto touch = lepus::Dictionary::Create();
-    int64_t identifier = reinterpret_cast<int64_t>(&touch);
+    int64_t identifier =
+        pointer_id_ >= 0 ? pointer_id_ : reinterpret_cast<int64_t>(&touch);
     touch.get()->SetValue(kIdentifier, identifier);
     touch.get()->SetValue(kX, x_ / layouts_unit_per_px);
     touch.get()->SetValue(kY, y_ / layouts_unit_per_px);
@@ -295,7 +319,8 @@ void TouchEvent::SetLongPressConsumed(bool consumed) {
 }
 
 TouchEventState* TouchEvent::GetTouchEventState() {
-  return target_ ? target_->GetTouchEventState() : nullptr;
+  auto* page_state = target_ ? target_->GetTouchEventState() : nullptr;
+  return page_state && event_root_state_ ? event_root_state_.get() : page_state;
 }
 
 }  // namespace event

@@ -129,6 +129,7 @@ public class TouchEventDispatcher {
   private EventTarget.EnableStatus mConsumeSlideEvent = EventTarget.EnableStatus.Undefined;
   private boolean mCanConsumeSlideEvent = false;
   private float[] mPlatformConsumeSlideEventAngles;
+  private int mPlatformGestureRootSign = -1;
   private PointF mDownPoint;
   private float mTapSlop;
   public static final String mTapSlopDefault = "50px";
@@ -735,7 +736,9 @@ public class TouchEventDispatcher {
   public void fireLongpress(MotionEvent e) {
     IPaintingContext paintingContext = getPlatformEventPaintingContext();
     if (paintingContext != null) {
-      paintingContext.dispatchPlatformLongPress();
+      if (mPlatformGestureRootSign >= 0) {
+        paintingContext.dispatchPlatformLongPress(mPlatformGestureRootSign);
+      }
       return;
     }
 
@@ -1406,35 +1409,40 @@ public class TouchEventDispatcher {
     int rootSign = getPlatformEventRootSign(rootUi);
     boolean consumed = paintingContext.dispatchPlatformMotionEvent(ev, rootSign);
     int action = ev.getActionMasked();
+    LynxContext context = mUIOwner.getContext();
+    boolean allowTap = mPlatformGestureRootSign == rootSign;
+    int behavior = IPaintingContext.EVENT_BEHAVIOR_NONE;
     if (action == MotionEvent.ACTION_DOWN) {
-      mBlockNativeEvent = consumed
-          && (paintingContext.getPlatformEventBehavior()
-                 & IPaintingContext.EVENT_BEHAVIOR_BLOCK_NATIVE_EVENT)
-              != 0;
+      behavior = paintingContext.getPlatformEventBehavior(rootSign);
+      mBlockNativeEvent =
+          consumed && (behavior & IPaintingContext.EVENT_BEHAVIOR_BLOCK_NATIVE_EVENT) != 0;
+      mPlatformGestureRootSign = consumed ? rootSign : -1;
+    } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+        || (action == MotionEvent.ACTION_POINTER_DOWN && context.getEnableMultiTouch())) {
+      mPlatformGestureRootSign = -1;
     }
-    if (mUIOwner.getContext().getEnableRawInput()) {
+    if (context.getEnableRawInput()) {
       requestNativeDisallowIntercept(true);
       return true;
     }
-    if (action == MotionEvent.ACTION_UP && consumed) {
-      paintingContext.dispatchPlatformFocus();
-    }
     if (action == MotionEvent.ACTION_DOWN) {
-      mPlatformConsumeSlideEventAngles = consumed
-              && (paintingContext.getPlatformEventBehavior()
-                     & IPaintingContext.EVENT_BEHAVIOR_HAS_CONSUME_SLIDE_EVENT)
-                  != 0
-          ? paintingContext.getPlatformConsumeSlideEventAngles()
+      mPlatformConsumeSlideEventAngles =
+          consumed && (behavior & IPaintingContext.EVENT_BEHAVIOR_HAS_CONSUME_SLIDE_EVENT) != 0
+          ? paintingContext.getPlatformConsumeSlideEventAngles(rootSign)
           : null;
       mDownPoint = new PointF(ev.getX(), ev.getY());
       // Keep the native hit target for the whole touch sequence, including additional pointers.
-      mActiveUI =
-          consumed ? mUIOwner.findLynxUIBySign(paintingContext.getPlatformTouchTargetSign()) : null;
+      mActiveUI = consumed
+          ? mUIOwner.findLynxUIBySign(paintingContext.getPlatformTouchTargetSign(rootSign))
+          : null;
       if (consumed) {
         updateLongPressTimeout();
       }
     } else if (action == MotionEvent.ACTION_UP && consumed) {
-      paintingContext.dispatchPlatformTap();
+      paintingContext.dispatchPlatformFocus(rootSign);
+      if (allowTap) {
+        paintingContext.dispatchPlatformTap(rootSign);
+      }
     }
     if (!consumed) {
       return false;
@@ -1751,6 +1759,7 @@ public class TouchEventDispatcher {
 
   public void reset() {
     mBlockNativeEvent = false;
+    mPlatformGestureRootSign = -1;
     mPlatformConsumeSlideEventAngles = null;
     mCanConsumeSlideEvent = false;
     mConsumeSlideEvent = EventTarget.EnableStatus.Undefined;

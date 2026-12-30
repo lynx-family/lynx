@@ -5856,10 +5856,10 @@ TEST_F(FragmentTest, PublishedListStickyHitTestHandlesOverlapAndHandoff) {
   auto next = create_item(6, 260, 48);
   auto root = platform.ReconstructEventTargetTreeRecursively();
   ASSERT_NE(root, nullptr);
+  auto* helper = platform.GetEventTargetHelper();
   // Cover both ordinary tap traversal and registered gesture targets.
   for (int sign : {3, 5, 7}) {
-    platform.event_target_helper_->event_targets_.at(sign)
-        ->SetMinimumTouchTargetSize(0);
+    helper->GetEventTarget(sign)->SetMinimumTouchTargetSize(0);
   }
   auto expect_button = [&](float y, int sign = 3) {
     float point[2] = {10, y};
@@ -5885,8 +5885,7 @@ TEST_F(FragmentTest, PublishedListStickyHitTestHandlesOverlapAndHandoff) {
   item->UpdateSiblingOrder(4);
   expect_button(10, 7);
   for (int sign : {3, 7}) {
-    platform.event_target_helper_->event_targets_.at(sign)->SetShareTouchTarget(
-        true);
+    helper->GetEventTarget(sign)->SetShareTouchTarget(true);
   }
   PlatformEventTarget::HitTestTargets shared;
   float shared_point[2] = {10, 10};
@@ -5897,8 +5896,7 @@ TEST_F(FragmentTest, PublishedListStickyHitTestHandlesOverlapAndHandoff) {
   EXPECT_EQ(shared[1], 3);
   EXPECT_EQ(shared[2], 5);
   for (int sign : {3, 7}) {
-    platform.event_target_helper_->event_targets_.at(sign)->SetShareTouchTarget(
-        false);
+    helper->GetEventTarget(sign)->SetShareTouchTarget(false);
   }
   next->UpdateStickyOffset(0, 0, false);
   next->UpdateSiblingOrder(2);
@@ -5922,7 +5920,7 @@ TEST_F(FragmentTest, PublishedListStickyHitTestHandlesOverlapAndHandoff) {
   expect_button(80, 5);
   item->UpdateIsOnTree(false);
   EXPECT_FALSE(item->GetPlatformState()->sibling_order.has_value());
-  auto item_target = platform.event_target_helper_->event_targets_.at(2);
+  auto item_target = helper->GetEventTarget(2);
   EXPECT_FALSE(item_target->IsVisible());
   float detached_point[2] = {10, 30};
   EXPECT_NE(root->HitTest(detached_point)->Sign(), 3);
@@ -5963,7 +5961,7 @@ TEST_F(FragmentTest,
   platform.renderers_.insert_or_assign(kRootId, root);
   platform.renderers_.insert_or_assign(1, page);
   auto tree = platform.ReconstructEventTargetTreeRecursively();
-  auto target = platform.event_target_helper_->event_targets_.at(1);
+  auto target = platform.GetEventTargetHelper()->GetEventTarget(1);
   const float css[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 200, 0, 0, 1};
   target->SetTransform(css);
   // Carry-like scale/translation and cover-flow-like projected rotation.
@@ -5994,7 +5992,7 @@ TEST_F(FragmentTest,
     float outside_view[2] = {57.5f, 7.5f};
     EXPECT_EQ(tree->HitTest(outside_view)->Sign(), 3);
     target->SetMinimumTouchTargetSize(48);
-    auto sibling = platform.event_target_helper_->event_targets_.at(3);
+    auto sibling = platform.GetEventTargetHelper()->GetEventTarget(3);
     sibling->SetMinimumTouchTargetSize(0);
     EXPECT_EQ(
         tree->HitTest(outside_view,
@@ -6240,10 +6238,10 @@ TEST_F(FragmentTest, ReusedEventTargetTreeUsesPublishedScrollOffset) {
   float down_point[] = {0.f, point[0], point[1]};
   ASSERT_TRUE(
       platform_ref.DispatchPlatformInputEvent(down, down_point, kRootId));
-  EXPECT_TRUE(platform_ref.event_handler_->CanRespondFocus());
+  EXPECT_TRUE(platform_ref.CanRespondPlatformFocus());
 
   scroll_renderer->UpdateScrollOffset(0, 30);
-  EXPECT_FALSE(platform_ref.event_handler_->CanRespondFocus());
+  EXPECT_FALSE(platform_ref.CanRespondPlatformFocus());
   EXPECT_TRUE(is_exposed());
   hit_target = root_target->HitTest(point);
   ASSERT_NE(hit_target, nullptr);
@@ -6289,11 +6287,11 @@ TEST_F(FragmentTest, ProgrammaticPageChangeSuppressesTapAndRetargetsNextPress) {
   first_page->SetEventSet({PlatformEventName::kTap, PlatformEventName::kClick});
   second_page->SetEventSet(
       {PlatformEventName::kTap, PlatformEventName::kClick});
-  auto& handler = platform_ref.event_handler_;
   int down[] = {PlatformInputEvent::kPointerEvent, 0, 0, 1};
   int up[] = {PlatformInputEvent::kPointerEvent, 1, 0, 1};
   float point[] = {0.f, 20.f, 30.f};
   ASSERT_TRUE(platform_ref.DispatchPlatformInputEvent(down, point, kRootId));
+  auto handler = platform_ref.FindEventHandler(kRootId);
   ASSERT_EQ(handler->first_target_sign_, first_page->Sign());
   ASSERT_TRUE(handler->CanDispatchRecognizedGesture());
   ASSERT_TRUE(handler->CanRespondTap(first_page));
@@ -6516,8 +6514,8 @@ TEST_F(FragmentTest, SplitPointerSequenceKeepsItsFirstTargetUntilTap) {
     float point[] = {static_cast<float>(id), x, 10.f};
     EXPECT_TRUE(ref.DispatchPlatformInputEvent(data, point, kRootId));
   };
-  auto& handler = *ref.event_handler_;
   send(0, 0, 10.f);
+  auto& handler = *ref.FindEventHandler(kRootId);
   send(1, 0, 10.f);
   send(0, 1, 110.f);
   EXPECT_EQ(handler.FirstTargetSign(), 2);
@@ -6615,15 +6613,16 @@ TEST_F(FragmentTest, PlatformTapSlopMatchesThePlatformMovementBoundary) {
     int data[] = {0, 0, 0, 1};
     float point[] = {0.f, 80.f, 80.f};
     ref.DispatchPlatformInputEvent(data, point, kRootId);
-    EXPECT_EQ(ref.event_handler_->FirstTargetSign(), 1);
+    auto handler = ref.FindEventHandler(kRootId);
+    EXPECT_EQ(handler->FirstTargetSign(), 1);
     data[1] = 2;
     point[1] += dx;
     point[2] += dy;
     ref.DispatchPlatformInputEvent(data, point, kRootId);
     data[1] = 1;
     ref.DispatchPlatformInputEvent(data, point, kRootId);
-    const bool can_focus = ref.event_handler_->CanRespondFocus();
-    EXPECT_EQ(ref.event_handler_->CanDispatchRecognizedGesture(),
+    const bool can_focus = handler->CanRespondFocus();
+    EXPECT_EQ(handler->CanDispatchRecognizedGesture(),
               GetOSType() == OSType::kIOS || can_focus);
     return can_focus;
   };
@@ -6666,7 +6665,8 @@ TEST_F(FragmentTest, PlatformEventHandlerUsesRebuiltTargetsForPointerState) {
   float down_point[] = {0.f, 20.f, 30.f};
   ASSERT_TRUE(
       platform_ref.DispatchPlatformInputEvent(down_data, down_point, kRootId));
-  EXPECT_FALSE(platform_ref.event_handler_->EventThrough());
+  auto handler = platform_ref.FindEventHandler(kRootId);
+  EXPECT_FALSE(handler->EventThrough());
 
   build_tree(30.f, 40.f);
   platform_ref.MarkEventTargetRootDirty(kRootId);
@@ -6681,12 +6681,12 @@ TEST_F(FragmentTest, PlatformEventHandlerUsesRebuiltTargetsForPointerState) {
   EXPECT_FALSE(old_target);
 
   // Rebuilding the target tree does not change behavior cached on pointer down.
-  EXPECT_FALSE(platform_ref.event_handler_->EventThrough());
+  EXPECT_FALSE(handler->EventThrough());
   int move_data[] = {0, 2, 0, 1};
   float move_point[] = {0.f, 40.f, 50.f};
   PlatformPointerEvent move_event(move_data, move_point);
   auto pointer_map = lepus::Value(lepus::Dictionary::Create());
-  platform_ref.event_handler_->AddTargetPointerMap(pointer_map, move_event);
+  handler->AddTargetPointerMap(pointer_map, move_event);
   auto it = pointer_map.Table()->find("2");
   ASSERT_NE(it, pointer_map.Table()->end());
   ASSERT_EQ(it->second.Array()->size(), 1u);
@@ -6971,6 +6971,7 @@ TEST_F(FragmentTest, PlatformEventHandlerSkipsDeletedPointerTargets) {
   root_renderer->UpdateDisplayList(builder.Build());
 
   TestNativePaintingCtxPlatformRef platform_ref;
+  platform_ref.SetMultiTouchEnabled(true);
   platform_ref.renderers_.insert_or_assign(kRootId, root_renderer);
   ASSERT_NE(platform_ref.EnsureEventTargetTree(kRootId), nullptr);
   platform_ref.GetEventTargetHelper()->GetEventTarget(1)->SetEventSet(
@@ -6979,7 +6980,8 @@ TEST_F(FragmentTest, PlatformEventHandlerSkipsDeletedPointerTargets) {
   float points[] = {0.f, 10.f, 10.f, 1.f, 110.f, 10.f};
   ASSERT_TRUE(
       platform_ref.DispatchPlatformInputEvent(down_data, points, kRootId));
-  ASSERT_TRUE(platform_ref.event_handler_->CanRespondFocus());
+  auto handler = platform_ref.FindEventHandler(kRootId);
+  ASSERT_TRUE(handler->CanRespondFocus());
 
   DisplayListBuilder rebuilt_builder;
   rebuilt_builder
@@ -6991,12 +6993,12 @@ TEST_F(FragmentTest, PlatformEventHandlerSkipsDeletedPointerTargets) {
   platform_ref.MarkEventTargetRootDirty(kRootId);
   ASSERT_NE(platform_ref.EnsureEventTargetTree(kRootId), nullptr);
   ASSERT_EQ(platform_ref.GetEventTargetHelper()->GetEventTarget(1), nullptr);
-  EXPECT_FALSE(platform_ref.event_handler_->CanRespondFocus());
+  EXPECT_FALSE(handler->CanRespondFocus());
 
   int move_data[] = {0, 2, 0, 2};
   PlatformPointerEvent move_event(move_data, points);
   auto pointer_map = lepus::Value(lepus::Dictionary::Create());
-  platform_ref.event_handler_->AddTargetPointerMap(pointer_map, move_event);
+  handler->AddTargetPointerMap(pointer_map, move_event);
   EXPECT_EQ(pointer_map.Table()->size(), 1u);
   EXPECT_EQ(pointer_map.Table()->find("1"), pointer_map.Table()->end());
   auto it = pointer_map.Table()->find("2");
@@ -7011,7 +7013,7 @@ TEST_F(FragmentTest, PlatformEventHandlerSkipsDeletedPointerTargets) {
   int up_data[] = {0, 1, 0, 2};
   EXPECT_TRUE(
       platform_ref.DispatchPlatformInputEvent(up_data, points, kRootId));
-  EXPECT_TRUE(platform_ref.event_handler_->pseudo_statuses_.empty());
+  EXPECT_TRUE(handler->active_target_chain_.empty());
   platform_ref.DispatchPlatformTap();
   int cancel_data[] = {0, 3, 0, 2};
   EXPECT_TRUE(
@@ -7048,15 +7050,14 @@ TEST_F(FragmentTest,
   platform_ref.MarkEventTargetRootDirty(kRootId);
   ASSERT_NE(platform_ref.EnsureEventTargetTree(kRootId), nullptr);
   EXPECT_FALSE(old_target);
-  EXPECT_FALSE(platform_ref.event_handler_->IsPointerMoveOutside(
-      helper->GetEventTarget(2)));
+  auto handler = platform_ref.FindEventHandler(kRootId);
+  EXPECT_FALSE(handler->IsPointerMoveOutside(helper->GetEventTarget(2)));
 
   // Reparenting keeps the leaf sign but changes the chain captured on down.
   build_tree(3);
   platform_ref.MarkEventTargetRootDirty(kRootId);
   ASSERT_NE(platform_ref.EnsureEventTargetTree(kRootId), nullptr);
-  EXPECT_TRUE(platform_ref.event_handler_->IsPointerMoveOutside(
-      helper->GetEventTarget(2)));
+  EXPECT_TRUE(handler->IsPointerMoveOutside(helper->GetEventTarget(2)));
 }
 
 TEST_F(FragmentTest,
@@ -7089,7 +7090,7 @@ TEST_F(FragmentTest,
   float point[] = {0.f, 10.f, 10.f};
   ASSERT_TRUE(platform_ref.DispatchPlatformInputEvent(down_data, point,
                                                       kIndependentRootId));
-  ASSERT_TRUE(platform_ref.event_handler_->CanRespondFocus());
+  ASSERT_TRUE(platform_ref.CanRespondPlatformFocus(kIndependentRootId));
 
   build_tree(independent_renderer, false);
   platform_ref.MarkEventTargetRootDirty(kIndependentRootId);
@@ -7101,12 +7102,13 @@ TEST_F(FragmentTest,
   ASSERT_NE(helper->GetEventTarget(21), nullptr);
   ASSERT_EQ(helper->GetEventTarget(21)->RootId(), kRootId);
   EXPECT_TRUE(helper->IsActiveEventRoot(kIndependentRootId));
-  EXPECT_FALSE(platform_ref.event_handler_->CanRespondFocus());
+  EXPECT_FALSE(platform_ref.CanRespondPlatformFocus(kIndependentRootId));
 
   int move_data[] = {0, 2, 0, 1};
   PlatformPointerEvent move_event(move_data, point);
   auto pointer_map = lepus::Value(lepus::Dictionary::Create());
-  platform_ref.event_handler_->AddTargetPointerMap(pointer_map, move_event);
+  platform_ref.FindEventHandler(kIndependentRootId)
+      ->AddTargetPointerMap(pointer_map, move_event);
   EXPECT_TRUE(pointer_map.Table()->empty());
 }
 
@@ -7148,9 +7150,9 @@ TEST_F(FragmentTest, PlatformEventHandlerGesturesUseRebuiltEventRoot) {
       ASSERT_NE(platform_ref.EnsureEventTargetTree(root_id), nullptr);
 
       if (long_press) {
-        platform_ref.DispatchPlatformLongPress();
+        platform_ref.DispatchPlatformLongPress(root_id);
       } else {
-        platform_ref.DispatchPlatformTap();
+        platform_ref.DispatchPlatformTap(root_id, true);
       }
 
       EXPECT_FALSE(platform_ref.IsEventTargetRootDirty(root_id));
@@ -7158,13 +7160,13 @@ TEST_F(FragmentTest, PlatformEventHandlerGesturesUseRebuiltEventRoot) {
       EXPECT_FALSE(old_target);
       ASSERT_NE(helper->GetEventTarget(21), nullptr);
       EXPECT_EQ(helper->GetEventTarget(21)->RootId(), root_id);
-      EXPECT_TRUE(platform_ref.event_handler_->CanRespondFocus());
+      EXPECT_TRUE(platform_ref.CanRespondPlatformFocus(root_id));
       if (root_id != kRootId) {
         platform_ref.SetPlatformEventRootActive(root_id, false);
-        EXPECT_FALSE(platform_ref.event_handler_->CanRespondFocus());
-        platform_ref.DispatchPlatformTap();
-        platform_ref.DispatchPlatformLongPress();
-        EXPECT_FALSE(platform_ref.event_handler_->EventThrough());
+        EXPECT_FALSE(platform_ref.CanRespondPlatformFocus(root_id));
+        platform_ref.DispatchPlatformTap(root_id, true);
+        platform_ref.DispatchPlatformLongPress(root_id);
+        EXPECT_EQ(platform_ref.FindEventHandler(root_id), nullptr);
       }
     }
   }

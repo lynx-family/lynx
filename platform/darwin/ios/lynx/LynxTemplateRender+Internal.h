@@ -75,9 +75,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)DispatchPlatformInputEvent:(NSArray *)iEventData withData:(NSArray *)fEventData;
 
 - (void)DispatchPlatformLongPress;
+- (void)DispatchPlatformLongPressForRoot:(NSInteger)rootSign;
 
 - (void)DispatchPlatformTap;
 - (void)DispatchPlatformTap:(BOOL)allowTap;
+- (void)DispatchPlatformTap:(BOOL)allowTap forRoot:(NSInteger)rootSign;
 
 - (void)SetPlatformEventRootActive:(NSInteger)rootSign active:(BOOL)active;
 
@@ -91,6 +93,7 @@ NS_ASSUME_NONNULL_BEGIN
                                                             point:(CGPoint)point;
 
 - (NSArray<NSNumber *> *)GetCachedConsumeSlideEventAngles;
+- (NSArray<NSNumber *> *)GetCachedConsumeSlideEventAnglesForRoot:(NSInteger)rootSign;
 
 // Used by LynxView to forward snapshot requests to the native shell.
 + (void)takeHeapSnapshot:(nonnull NSString *)outputFile

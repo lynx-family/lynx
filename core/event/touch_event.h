@@ -5,8 +5,10 @@
 #ifndef CORE_EVENT_TOUCH_EVENT_H_
 #define CORE_EVENT_TOUCH_EVENT_H_
 
+#include <memory>
 #include <string>
 
+#include "base/include/vector.h"
 #include "core/event/event.h"
 #include "core/public/event/touch_event_data.h"
 
@@ -21,10 +23,12 @@
 namespace lynx {
 namespace event {
 
-// Owned by a page and accessed only during engine event dispatch.
+// Accessed only during engine event dispatch.
 struct TouchEventState {
   lepus::Value current_touches{lepus::CArray::Create()};
   bool long_press_consumed{false};
+
+  fml::RefPtr<lepus::CArray> EndTouches(const base::Vector<int>& pointer_ids);
 };
 
 class TouchEvent : public Event {
@@ -43,7 +47,11 @@ class TouchEvent : public Event {
   float client_x() const { return client_x_; }
   float client_y() const { return client_y_; }
   int64_t identifier() const { return identifier_; }
+  void set_pointer_id(int32_t pointer_id) { pointer_id_ = pointer_id; }
   bool is_multi_touch() const { return is_multi_touch_; }
+  void SetEventRootState(const std::shared_ptr<TouchEventState>& state) {
+    event_root_state_ = state;
+  }
 
   void PrepareForDispatch() override;
 
@@ -54,6 +62,7 @@ class TouchEvent : public Event {
   bool HandleEventConflictAndParam() override;
 
  private:
+  friend class EventDispatcher;
   friend class EventTarget;
 
   void SetLongPressConsumed(bool consumed);
@@ -67,12 +76,15 @@ class TouchEvent : public Event {
   float client_x_;
   float client_y_;
   int64_t identifier_;
+  int32_t pointer_id_{-1};
+  fml::RefPtr<lepus::CArray> touches_before_end_;
   // Indicates whether the touch event contains multi-finger information.
   bool is_multi_touch_{false};
   bool custom_detail_pending_{false};
   // Save the touched object and its touch information.
   lepus::Value targets_touches_{};
   TouchEventTargetPoints current_target_points_;
+  std::shared_ptr<TouchEventState> event_root_state_;
 };
 
 }  // namespace event

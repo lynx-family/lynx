@@ -168,7 +168,12 @@ static const NSInteger kLynxPanInterceptUnitTestViewTag = 1001;
 
 - (void)testFragmentLongPressTapUsesPerAxisMovementSinceRecognition {
   UIView* root = [UIView new];
-  LynxEventHandler* handler = [[LynxEventHandler alloc] initWithRootView:root andFlag:YES];
+  LynxUI* rootUI = OCMClassMock([LynxUI class]);
+  NSInteger rootSign = 102;
+  OCMStub([rootUI sign]).andReturn(rootSign);
+  LynxEventHandler* handler = [[LynxEventHandler alloc] initWithRootView:root
+                                                              withRootUI:rootUI
+                                                                 andFlag:YES];
   id render = OCMClassMock([LynxTemplateRender class]);
   id view = OCMClassMock([LynxView class]);
   id context = OCMClassMock([LynxUIContext class]);
@@ -189,14 +194,14 @@ static const NSInteger kLynxPanInterceptUnitTestViewTag = 1001;
   send(UIGestureRecognizerStateBegan, start);
   send(UIGestureRecognizerStateChanged, CGPointMake(84, 86));
   send(UIGestureRecognizerStateEnded, CGPointMake(84, 86));
-  OCMVerify(times(1), [render DispatchPlatformTap:YES]);
+  OCMVerify(times(1), [render DispatchPlatformTap:YES forRoot:rootSign]);
 
   send(UIGestureRecognizerStateBegan, start);
   send(UIGestureRecognizerStateChanged, CGPointMake(85, 90));
   send(UIGestureRecognizerStateChanged, start);
   send(UIGestureRecognizerStateEnded, start);
-  OCMVerify(times(1), [render DispatchPlatformTap:NO]);
-  OCMVerify(times(2), [render DispatchPlatformLongPress]);
+  OCMVerify(times(1), [render DispatchPlatformTap:NO forRoot:rootSign]);
+  OCMVerify(times(2), [render DispatchPlatformLongPressForRoot:rootSign]);
 }
 
 - (void)testSetupPlatformGestureWithFragmentLayerRenderOn {

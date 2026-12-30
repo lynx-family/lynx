@@ -241,12 +241,11 @@
     } else {
       eventBehavior = [templateRender HitTestAndCachePlatformEventBehavior:eventRootSign
                                                                      point:point];
-      [self.eventHandler
-          updatePlatformConsumeSlideEventAngles:(eventBehavior &
-                                                 LynxPlatformEventBehaviorHasConsumeSlideEvent)
-                                                    ? [templateRender
-                                                          GetCachedConsumeSlideEventAngles]
-                                                    : nil];
+      NSArray<NSNumber *> *angles =
+          (eventBehavior & LynxPlatformEventBehaviorHasConsumeSlideEvent)
+              ? [templateRender GetCachedConsumeSlideEventAnglesForRoot:eventRootSign]
+              : nil;
+      [self.eventHandler updatePlatformConsumeSlideEventAngles:angles];
     }
     touchHandler.platformEventBehavior = eventBehavior;
     if ((eventBehavior & LynxPlatformEventBehaviorRawInputExclusive) != 0) {

@@ -24,29 +24,26 @@ namespace tasm {
 
 PlatformEventHandler::PlatformEventTargetDetail::PlatformEventTargetDetail(
     int32_t target_sign, float down_point[2])
-    : target_sign_(target_sign) {
-  memcpy(down_point_, down_point, sizeof(float) * 2);
-}
-
-void PlatformEventHandler::PlatformEventTargetDetail::GetDownPoint(
-    float down_point[2]) {
-  memcpy(down_point, down_point_, sizeof(float) * 2);
-}
+    : target_sign_(target_sign), pre_point_{down_point[0], down_point[1]} {}
 
 void PlatformEventHandler::PlatformEventTargetDetail::GetPrePoint(
-    float pre_point[2]) {
+    float pre_point[2]) const {
   memcpy(pre_point, pre_point_, sizeof(float) * 2);
 }
 
-void PlatformEventHandler::PlatformEventTargetDetail::SetPrePoint(
-    float pre_point[2]) {
-  memcpy(pre_point_, pre_point, sizeof(float) * 2);
+bool PlatformEventHandler::PlatformEventTargetDetail::UpdatePoint(
+    const float point[2]) {
+  stationary_ = base::FloatsEqual(point[0], pre_point_[0]) &&
+                base::FloatsEqual(point[1], pre_point_[1]);
+  if (!stationary_) {
+    memcpy(pre_point_, point, sizeof(pre_point_));
+  }
+  return !stationary_;
 }
 
-bool PlatformEventHandler::OnInputEvent(
-    fml::RefPtr<PlatformEventTarget> target_tree, int int_event_data[],
-    float float_event_data[], int64_t time_stamp) {
-  target_tree_sign_ = target_tree ? target_tree->Sign() : -1;
+bool PlatformEventHandler::OnInputEvent(int int_event_data[],
+                                        float float_event_data[],
+                                        int64_t time_stamp) {
   // int_event_data: [event_type, action_type, event_source, pointer_count, ...]
   int event_type = int_event_data[0];
   switch (event_type) {
@@ -95,16 +92,14 @@ bool PlatformEventHandler::OnInputEvent(
 }
 
 uint32_t PlatformEventHandler::HitTestAndCacheEventBehavior(
-    fml::RefPtr<PlatformEventTarget> target_tree, float root_point[2],
-    const PlatformEventThroughConfig& config) {
-  const auto hit_test_mode =
-      raw_input_enabled_ ? PlatformEventTarget::HitTestMode::kRegisteredTargets
-                         : PlatformEventTarget::HitTestMode::kDefault;
-  auto hit_target =
-      target_tree ? target_tree->HitTest(root_point, hit_test_mode) : nullptr;
+    float root_point[2], const PlatformEventThroughConfig& config) {
+  if (!target_pointer_map_.empty()) {
+    return EventBehavior();
+  }
+  auto hit_target = FindTarget(root_point[0], root_point[1]);
   event_behavior_ =
-      ResolveEventBehavior(target_tree, hit_target, root_point, config);
-  pending_event_behavior_root_sign_ = target_tree ? target_tree->Sign() : -1;
+      ResolveEventBehavior(GetTargetTree(), hit_target, root_point, config);
+  has_pending_behavior_ = true;
   return EventBehavior();
 }
 
@@ -172,13 +167,13 @@ void PlatformEventHandler::OnTap(bool allow_tap) {
   float root_point[2] = {first_pointer_down_point_[0],
                          first_pointer_down_point_[1]};
   if (allow_tap && CanDispatchRecognizedGesture()) {
-    DispatchGestureEvent(EVENT_TAP, root_point);
+    DispatchSingleTouchEvent(EVENT_TAP, root_point);
   }
   auto click_target = click_target_chain_.empty()
                           ? nullptr
                           : GetEventTarget(click_target_chain_.front());
   if (!first_pointer_outside_ && CanRespondTap(click_target)) {
-    DispatchGestureEvent(EVENT_CLICK, root_point);
+    DispatchSingleTouchEvent(EVENT_CLICK, root_point);
   }
 }
 
@@ -189,26 +184,22 @@ void PlatformEventHandler::OnLongPress() {
 
   float root_point[2] = {first_pointer_down_point_[0],
                          first_pointer_down_point_[1]};
-  DispatchGestureEvent(EVENT_LONG_PRESS, root_point);
+  DispatchSingleTouchEvent(EVENT_LONG_PRESS, root_point);
 }
 
 std::array<float, 2> PlatformEventHandler::GetClientOrigin() const {
-  const auto space =
-      raw_input_enabled_ ? CoordinateSpace::kScreen : CoordinateSpace::kWindow;
+  const auto space = config_.raw_input_enabled ? CoordinateSpace::kScreen
+                                               : CoordinateSpace::kWindow;
   return platform_ref_->GetEventTargetHelper()
       ->GetRootOrigin(target_tree_sign_, space)
       .value_or(std::array<float, 2>{});
 }
 
-void PlatformEventHandler::DispatchGestureEvent(const std::string& name,
-                                                float root_point[2]) {
+void PlatformEventHandler::DispatchSingleTouchEvent(const std::string& name,
+                                                    float root_point[2]) {
   auto first_target = GetEventTarget(first_target_sign_);
   auto target_tree = GetTargetTree();
   if (!first_target || !target_tree) {
-    LOGE(
-        "PlatformEventHandler::DispatchGestureEvent target is missing for "
-        "event: " +
-        name);
     return;
   }
   float target_point[2] = {root_point[0], root_point[1]};
@@ -217,11 +208,30 @@ void PlatformEventHandler::DispatchGestureEvent(const std::string& name,
   platform_ref_->GetEventTargetHelper()->ConvertPointFromTargetToPageRootTarget(
       page_point, target_tree, page_point);
   const auto client_origin = GetClientOrigin();
-  auto gesture_event = fml::MakeRefCounted<event::TouchEvent>(
+  auto touch = fml::MakeRefCounted<event::TouchEvent>(
       name, target_point[0], target_point[1], page_point[0], page_point[1],
       root_point[0] + client_origin[0], root_point[1] + client_origin[1]);
-  platform_ref_->GetEventEmitter()->SendEvent(first_target->Sign(),
-                                              gesture_event);
+  if (!config_.raw_input_enabled) {
+    touch->set_pointer_id(gesture_pointer_id_);
+  }
+  if (name == EVENT_TOUCH_END) {
+    platform_ref_->DispatchPositionChangeEvents();
+  }
+  SendTouchEvent(first_target->Sign(), std::move(touch));
+}
+
+const std::shared_ptr<event::TouchEventState>&
+PlatformEventHandler::GetEventRootState() {
+  if (target_tree_sign_ != kRootId && !event_root_state_) {
+    event_root_state_ = std::make_shared<event::TouchEventState>();
+  }
+  return event_root_state_;
+}
+
+void PlatformEventHandler::SendTouchEvent(
+    int32_t recipient, fml::RefPtr<event::TouchEvent> event) {
+  event->SetEventRootState(GetEventRootState());
+  platform_ref_->GetEventEmitter()->SendEvent(recipient, std::move(event));
 }
 
 lepus::Value PlatformEventHandler::CreatePointerHitPaths() const {
@@ -246,22 +256,48 @@ lepus::Value PlatformEventHandler::CreatePointerHitPaths() const {
 
 void PlatformEventHandler::DispatchPointerEvent(
     const std::string& name, const PlatformPointerEvent& source_event) {
-  const int32_t recipient = raw_input_enabled_ ? kRootId : first_target_sign_;
-  if (!raw_input_enabled_ && !GetEventTarget(recipient)) {
+  if (!config_.raw_input_enabled && !config_.multi_touch_enabled) {
+    auto primary = target_pointer_map_.find(active_first_pointer_id_);
+    if (primary == target_pointer_map_.end() ||
+        (name == EVENT_TOUCH_MOVE && primary->second.IsStationary())) {
+      return;
+    }
+    float point[2];
+    const auto& ids = source_event.PointerID();
+    auto it = std::find(ids.begin(), ids.end(), active_first_pointer_id_);
+    if (it != ids.end()) {
+      const auto index = it - ids.begin();
+      point[0] = source_event.PointerX()[index];
+      point[1] = source_event.PointerY()[index];
+    } else if (name == EVENT_TOUCH_CANCEL) {
+      primary->second.GetPrePoint(point);
+    } else {
+      return;
+    }
+    DispatchSingleTouchEvent(name, point);
     return;
   }
   auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
   const auto page_origin =
       AddTargetPointerMap(target_pointer_map, source_event);
-  auto event =
-      raw_input_enabled_
-          ? CreateRawTouchEvent(name, target_pointer_map, source_event,
-                                page_origin)
-          : fml::MakeRefCounted<event::TouchEvent>(name, target_pointer_map);
+  auto raw_event = config_.raw_input_enabled
+                       ? CreateRawTouchEvent(name, target_pointer_map,
+                                             source_event, page_origin)
+                       : nullptr;
   if (name == EVENT_TOUCH_END) {
     platform_ref_->DispatchPositionChangeEvents();
   }
-  platform_ref_->GetEventEmitter()->SendEvent(recipient, std::move(event));
+  if (raw_event) {
+    SendTouchEvent(kRootId, std::move(raw_event));
+  } else if (name == EVENT_TOUCH_END) {
+    platform_ref_->SendTouchEventBatch(name, std::move(target_pointer_map),
+                                       GetEventRootState(),
+                                       source_event.PointerID());
+  } else if (!target_pointer_map.Table()->empty() ||
+             name == EVENT_TOUCH_CANCEL) {
+    platform_ref_->SendTouchEventBatch(name, std::move(target_pointer_map),
+                                       GetEventRootState());
+  }
 }
 
 fml::RefPtr<event::TouchEvent> PlatformEventHandler::CreateRawTouchEvent(
@@ -306,7 +342,8 @@ bool PlatformEventHandler::EventThrough() {
   return EventBehavior() & kEventBehaviorEventThrough;
 }
 
-void PlatformEventHandler::SetTapSlop(const std::string& tap_slop) {
+void PlatformEventHandler::Config::SetTapSlop(const std::string& tap_slop,
+                                              float layouts_unit_per_px) {
   float value = 0.f;
   float logical_tap_slop = 50.f;
   if (base::EndsWith(tap_slop, "px") &&
@@ -316,12 +353,7 @@ void PlatformEventHandler::SetTapSlop(const std::string& tap_slop) {
     logical_tap_slop = value;
   }
   // Pointer coordinates use layout units; tapSlop accepts logical px only.
-  tap_slop_ = logical_tap_slop *
-              platform_ref_->GetEventTargetHelper()->GetLayoutsUnitPerPx();
-}
-
-void PlatformEventHandler::SetHasPointerPseudo(bool has_pointer_pseudo) {
-  has_pointer_pseudo_ = has_pointer_pseudo_ || has_pointer_pseudo;
+  this->tap_slop = logical_tap_slop * layouts_unit_per_px;
 }
 
 void PlatformEventHandler::InitPointerEnv(PlatformPointerEvent& event) {
@@ -340,8 +372,9 @@ void PlatformEventHandler::InitPointerEnv(PlatformPointerEvent& event) {
     float pointer_x = event.PointerX()[i];
     float pointer_y = event.PointerY()[i];
     PlatformEventTarget::HitTestTargets hit_targets;
-    auto hit_target = FindTarget(pointer_x, pointer_y,
-                                 raw_input_enabled_ ? &hit_targets : nullptr);
+    auto hit_target =
+        FindTarget(pointer_x, pointer_y,
+                   config_.raw_input_enabled ? &hit_targets : nullptr);
     if (!hit_targets.empty()) {
       pointer_hit_targets_.emplace_back(pointer_id, std::move(hit_targets));
     }
@@ -354,13 +387,14 @@ void PlatformEventHandler::InitPointerEnv(PlatformPointerEvent& event) {
       // Resolve once for the sequence, before touchstart or :active can rebuild
       // the target tree. Additional pointers must not change native
       // arbitration.
-      if (pending_event_behavior_root_sign_ != target_tree_sign_) {
+      if (!has_pending_behavior_) {
         event_behavior_ =
             ResolveEventBehavior(GetTargetTree(), hit_target, down_point,
                                  platform_ref_->GetEventThroughConfig());
       }
-      pending_event_behavior_root_sign_ = -1;
+      has_pending_behavior_ = false;
       first_target_sign_ = hit_target ? hit_target->Sign() : -1;
+      gesture_pointer_id_ = pointer_id;
       first_renderer_host_sign_ =
           hit_target ? hit_target->RendererHostSign() : -1;
       memcpy(first_pointer_down_point_, down_point, sizeof(float) * 2);
@@ -372,101 +406,54 @@ void PlatformEventHandler::InitPointerEnv(PlatformPointerEvent& event) {
 }
 
 void PlatformEventHandler::ResetPointerEnv(PlatformPointerEvent& event) {
-  if (event.ActionType() == 3) {
-    // CANCEL terminates the whole sequence, including packets without points.
-    ClearActivePointers();
-    has_pointer_moved_ = false;
-    return;
-  }
-  int num = event.PointerCount();
-  for (int i = 0; i < num; ++i) {
-    int pointer_id = event.PointerID()[i];
+  for (int pointer_id : event.PointerID()) {
     target_pointer_map_.erase(pointer_id);
     if (pointer_id == active_first_pointer_id_) {
       active_first_pointer_id_ = -1;
     }
   }
-  has_pointer_moved_ = false;
-}
-
-void PlatformEventHandler::InitClickEnv() {
-  click_target_chain_.clear();
-  auto target = GetEventTarget(first_target_sign_);
-  while (target && target->ParentTarget() != target) {
-    click_target_chain_.push_back(target->Sign());
-    target = target->ParentTarget();
-  }
-
-  while (!click_target_chain_.empty()) {
-    auto last_target = GetEventTarget(click_target_chain_.front());
-    if (!last_target) {
-      click_target_chain_.pop_front();
-      continue;
-    }
-    bool has_click_event = false;
-    for (const auto& event : last_target->EventSet()) {
-      if (event == PlatformEventName::kClick) {
-        // the click_target_chain is constructed using the first node in the
-        // event response chain that registers the click event.
-        has_click_event = true;
-        break;
-      }
-    }
-    if (has_click_event) {
-      break;
-    } else {
-      click_target_chain_.pop_front();
-    }
-  }
-
-  for (auto sign : click_target_chain_) {
-    auto click_target = GetEventTarget(sign);
-    if (!click_target) {
-      continue;
-    }
-    click_target->OnResponseChain();
+  if (active_first_pointer_id_ == -1) {
+    DeactivatePseudoStatus();
   }
 }
 
-void PlatformEventHandler::ResetClickEnv() {
-  for (auto sign : click_target_chain_) {
-    auto click_target = GetEventTarget(sign);
-    if (!click_target) {
-      continue;
-    }
-    click_target->OffResponseChain();
-  }
-}
-
-void PlatformEventHandler::RecordScrollOffsetsForTap() {
-  scroll_offset_for_tap_.clear();
-  auto* target_helper = platform_ref_ != nullptr
-                            ? platform_ref_->GetEventTargetHelper()
-                            : nullptr;
-  if (target_helper == nullptr) {
+void PlatformEventHandler::OnPointerDown() {
+  if (!starts_pointer_sequence_) {
     return;
   }
-
+  first_pointer_moved_ = false;
+  first_pointer_outside_ = false;
+  click_target_chain_.clear();
+  scroll_offset_for_tap_.clear();
+  bool activate = config_.has_pointer_pseudo;
+  std::vector<event::PseudoStatusChange> changes;
   auto target = GetEventTarget(first_target_sign_);
-  while (target && target->ParentTarget() != target) {
+  while (target) {
+    const auto sign = target->Sign();
+    const auto& events = target->EventSet();
+    if (!click_target_chain_.empty() ||
+        std::find(events.begin(), events.end(), PlatformEventName::kClick) !=
+            events.end()) {
+      click_target_chain_.push_back(sign);
+    }
     if (target->IsScrollContainer()) {
-      scroll_offset_for_tap_[target->Sign()] = {target->ScrollOffsetX(),
-                                                target->ScrollOffsetY()};
+      scroll_offset_for_tap_[sign] = {target->ScrollOffsetX(),
+                                      target->ScrollOffsetY()};
+    }
+    if (activate) {
+      active_target_chain_.push_back(sign);
+      changes.push_back(
+          {sign, 0, static_cast<uint32_t>(LynxPseudoStatus::kActive)});
+      activate = target->TouchPseudoPropagation();
     }
     target = target->ParentTarget();
   }
+  platform_ref_->UpdatePseudoStatuses(std::move(changes));
 }
 
 bool PlatformEventHandler::HasScrollContainerScrolledForTap() {
-  auto* target_helper = platform_ref_ != nullptr
-                            ? platform_ref_->GetEventTargetHelper()
-                            : nullptr;
-  if (target_helper == nullptr) {
-    return false;
-  }
-
   for (const auto& [sign, previous_offset] : scroll_offset_for_tap_) {
-    const auto target = target_helper->GetEventTarget(sign);
+    const auto target = GetEventTarget(sign);
     if (base::FloatsNotEqual(target ? target->ScrollOffsetX() : 0.f,
                              previous_offset[0]) ||
         base::FloatsNotEqual(target ? target->ScrollOffsetY() : 0.f,
@@ -477,86 +464,52 @@ bool PlatformEventHandler::HasScrollContainerScrolledForTap() {
   return false;
 }
 
-void PlatformEventHandler::OnPointerDown() {
-  if (starts_pointer_sequence_) {
-    event_target_chain_.clear();
-    first_pointer_moved_ = false;
-    first_pointer_outside_ = false;
-    InitClickEnv();
-    RecordScrollOffsetsForTap();
-    ActivePseudoStatus();
+bool PlatformEventHandler::OnPointerMove(PlatformPointerEvent& event) {
+  bool has_pointer_moved = false;
+  bool deactivate = false;
+  for (int index = 0; index < event.PointerCount(); ++index) {
+    const int pointer_id = event.PointerID()[index];
+    auto target = target_pointer_map_.find(pointer_id);
+    const float point[] = {event.PointerX()[index], event.PointerY()[index]};
+    if (target == target_pointer_map_.end() ||
+        !target->second.UpdatePoint(point)) {
+      continue;
+    }
+    has_pointer_moved = true;
+    if (pointer_id != active_first_pointer_id_ || first_pointer_moved_) {
+      continue;
+    }
+    const float dx = point[0] - first_pointer_down_point_[0];
+    const float dy = point[1] - first_pointer_down_point_[1];
+    if (GetOSType() == OSType::kAndroid) {
+      first_pointer_moved_ =
+          std::abs(dx) > config_.tap_slop || std::abs(dy) > config_.tap_slop;
+    } else {
+      first_pointer_moved_ = base::FloatsLarger(
+          dx * dx + dy * dy, config_.tap_slop * config_.tap_slop);
+    }
+    if (!first_pointer_outside_ && !click_target_chain_.empty()) {
+      first_pointer_outside_ =
+          IsPointerMoveOutside(FindTarget(point[0], point[1]));
+    }
+    deactivate = !active_target_chain_.empty() && !CanRespondFocus();
   }
+  if (deactivate) {
+    DeactivatePseudoStatus();
+  }
+  return has_pointer_moved;
 }
 
-void PlatformEventHandler::OnPointerMove(PlatformPointerEvent& event) {
-  int num = event.PointerCount();
-  bool first_pointer_changed = false;
-  float pre_page_point[2] = {0.f};
-  for (int i = 0; i < num; ++i) {
-    int pointer_id = event.PointerID()[i];
-    float page_point[2] = {event.PointerX()[i], event.PointerY()[i]};
-    if (auto target = target_pointer_map_.find(pointer_id);
-        target != target_pointer_map_.end()) {
-      target->second.GetPrePoint(pre_page_point);
-      // check for pointer movement.
-      if (base::FloatsNotEqual(page_point[0], pre_page_point[0]) ||
-          base::FloatsNotEqual(page_point[1], pre_page_point[1])) {
-        has_pointer_moved_ = true;
-        target->second.SetPrePoint(page_point);
-        if (pointer_id == active_first_pointer_id_ && !first_pointer_moved_) {
-          first_pointer_changed = true;
-          float down_page_point[2] = {0.f};
-          target->second.GetDownPoint(down_page_point);
-          const float dx = page_point[0] - down_page_point[0];
-          const float dy = page_point[1] - down_page_point[1];
-          if (GetOSType() == OSType::kAndroid) {
-            first_pointer_moved_ =
-                std::abs(dx) > tap_slop_ || std::abs(dy) > tap_slop_;
-          } else {
-            first_pointer_moved_ =
-                base::FloatsLarger(dx * dx + dy * dy, tap_slop_ * tap_slop_);
-          }
-        }
-      }
-    }
-  }
-
-  if (first_pointer_changed) {
-    if (auto first_pointer_target =
-            target_pointer_map_.find(active_first_pointer_id_);
-        first_pointer_target != target_pointer_map_.end()) {
-      first_pointer_target->second.GetPrePoint(pre_page_point);
-      // check whether it exceeds the bounds of the node registered by the click
-      // event.
-      if (!click_target_chain_.empty()) {
-        auto target = FindTarget(pre_page_point[0], pre_page_point[1]);
-        first_pointer_outside_ =
-            first_pointer_outside_ || IsPointerMoveOutside(target);
-      }
-      // check if the movement threshold is exceeded or there is node scrolling.
-      if (first_pointer_moved_ ||
-          !CanRespondTap(GetEventTarget(first_target_sign_))) {
-        DeactivatePseudoStatus(LynxPseudoStatus::kActive);
-      }
-    }
-  }
-}
-
-void PlatformEventHandler::OnPointerUp(PlatformPointerEvent& event) {
-  int num = event.PointerCount();
-  for (int i = 0; i < num; ++i) {
-    if (event.PointerID()[i] == active_first_pointer_id_) {
-      ResetClickEnv();
-      DeactivatePseudoStatus(LynxPseudoStatus::kAll);
-      break;
-    }
-  }
-}
-
-void PlatformEventHandler::OnPointerCancel(PlatformPointerEvent& event) {
-  ResetClickEnv();
+void PlatformEventHandler::CancelPointerSequence() {
+  target_pointer_map_.clear();
+  active_first_pointer_id_ = -1;
+  first_target_sign_ = -1;
+  first_renderer_host_sign_ = -1;
+  has_pending_behavior_ = false;
+  starts_pointer_sequence_ = false;
+  click_target_chain_.clear();
   scroll_offset_for_tap_.clear();
-  DeactivatePseudoStatus(LynxPseudoStatus::kAll);
+  DeactivatePseudoStatus();
 }
 
 void PlatformEventHandler::HandlePointerDown(PlatformPointerEvent& event) {
@@ -565,28 +518,25 @@ void PlatformEventHandler::HandlePointerDown(PlatformPointerEvent& event) {
     ResetPointerEnv(event);
     return;
   }
-  DispatchPointerEvent("touchstart", event);
+  DispatchPointerEvent(EVENT_TOUCH_START, event);
   OnPointerDown();
 }
 
 void PlatformEventHandler::HandlePointerMove(PlatformPointerEvent& event) {
-  OnPointerMove(event);
-  if (!has_pointer_moved_) {
+  if (!OnPointerMove(event)) {
     return;
   }
-  DispatchPointerEvent("touchmove", event);
+  DispatchPointerEvent(EVENT_TOUCH_MOVE, event);
 }
 
 void PlatformEventHandler::HandlePointerUp(PlatformPointerEvent& event) {
-  DispatchPointerEvent("touchend", event);
-  OnPointerUp(event);
+  DispatchPointerEvent(EVENT_TOUCH_END, event);
   ResetPointerEnv(event);
 }
 
 void PlatformEventHandler::HandlePointerCancel(PlatformPointerEvent& event) {
-  DispatchPointerEvent("touchcancel", event);
-  OnPointerCancel(event);
-  ResetPointerEnv(event);
+  DispatchPointerEvent(EVENT_TOUCH_CANCEL, event);
+  CancelPointerSequence();
 }
 
 fml::RefPtr<PlatformEventTarget> PlatformEventHandler::GetTargetTree() const {
@@ -596,11 +546,9 @@ fml::RefPtr<PlatformEventTarget> PlatformEventHandler::GetTargetTree() const {
 
 fml::RefPtr<PlatformEventTarget> PlatformEventHandler::GetEventTarget(
     int32_t sign) const {
-  auto target = platform_ref_->GetEventTargetHelper()->GetEventTarget(sign);
-  // A tracked node may have been removed or moved to another event root.
-  return target && target->RootId() == target_tree_sign_ && GetTargetTree()
-             ? target
-             : nullptr;
+  auto* root =
+      platform_ref_->GetEventTargetHelper()->FindEventRoot(target_tree_sign_);
+  return root && root->tree ? root->GetTarget(sign) : nullptr;
 }
 
 fml::RefPtr<PlatformEventTarget> PlatformEventHandler::FindTarget(
@@ -611,11 +559,10 @@ fml::RefPtr<PlatformEventTarget> PlatformEventHandler::FindTarget(
     return nullptr;
   }
   float point[] = {pointer_x, pointer_y};
-  return target_tree->HitTest(
-      point,
-      raw_input_enabled_ ? PlatformEventTarget::HitTestMode::kRegisteredTargets
-                         : PlatformEventTarget::HitTestMode::kDefault,
-      hit_targets);
+  const auto mode = config_.raw_input_enabled
+                        ? PlatformEventTarget::HitTestMode::kRegisteredTargets
+                        : PlatformEventTarget::HitTestMode::kDefault;
+  return target_tree->HitTest(point, mode, hit_targets);
 }
 
 bool PlatformEventHandler::CanRespondFocus() {
@@ -625,102 +572,33 @@ bool PlatformEventHandler::CanRespondFocus() {
 
 bool PlatformEventHandler::CanRespondTap(
     fml::RefPtr<PlatformEventTarget> target) {
-  if (!target) {
-    return false;
-  }
-  if (HasScrollContainerScrolledForTap()) {
-    return false;
-  }
-  return true;
+  return target && !HasScrollContainerScrolledForTap();
 }
 
-void PlatformEventHandler::ActivePseudoStatus() {
+void PlatformEventHandler::DeactivatePseudoStatus() {
+  if (active_target_chain_.empty()) {
+    return;
+  }
   std::vector<event::PseudoStatusChange> changes;
-  auto current = GetEventTarget(first_target_sign_);
-  while (current && current->ParentTarget() != current) {
-    event_target_chain_.push_back(current->Sign());
-    if (!current->TouchPseudoPropagation()) {
-      break;
-    }
-    current = current->ParentTarget();
-  }
-
-  // updating pseudo status can synchronously rebuild the event target tree, so
-  // capture the response chain before applying any updates.
-  for (auto sign : event_target_chain_) {
-    auto status_it = pseudo_statuses_.find(sign);
-    const auto pre_status = status_it == pseudo_statuses_.end()
-                                ? LynxPseudoStatus::kNone
-                                : status_it->second;
-    const auto current_status = static_cast<LynxPseudoStatus>(
-        static_cast<int>(pre_status) |
-        static_cast<int>(LynxPseudoStatus::kActive));
-    pseudo_statuses_.insert_or_assign(sign, current_status);
-
-    auto target = GetEventTarget(sign);
-    if (!target) {
-      continue;
-    }
-    if (has_pointer_pseudo_ && pre_status != current_status) {
-      // update :active for target.
-      changes.push_back({sign, static_cast<uint32_t>(pre_status),
-                         static_cast<uint32_t>(current_status)});
+  changes.reserve(active_target_chain_.size());
+  for (auto sign : active_target_chain_) {
+    auto target = platform_ref_->GetEventTargetHelper()->GetEventTarget(sign);
+    if (!target || target->RootId() == target_tree_sign_) {
+      changes.push_back(
+          {sign, static_cast<uint32_t>(LynxPseudoStatus::kActive), 0});
     }
   }
-  platform_ref_->UpdatePseudoStatuses(std::move(changes));
-}
-
-void PlatformEventHandler::DeactivatePseudoStatus(LynxPseudoStatus status) {
-  std::vector<event::PseudoStatusChange> changes;
-  const int int_status = static_cast<int>(status);
-  for (auto sign : event_target_chain_) {
-    auto status_it = pseudo_statuses_.find(sign);
-    if (status_it == pseudo_statuses_.end()) {
-      continue;
-    }
-    const auto pre_status = status_it->second;
-    const auto current_status = static_cast<LynxPseudoStatus>(
-        static_cast<int>(pre_status) & ~int_status);
-
-    auto target = GetEventTarget(sign);
-    if (target && has_pointer_pseudo_ && pre_status != current_status) {
-      // update :active for target.
-      changes.push_back({sign, static_cast<uint32_t>(pre_status),
-                         static_cast<uint32_t>(current_status)});
-    }
-    if (current_status == LynxPseudoStatus::kNone) {
-      pseudo_statuses_.erase(status_it);
-    } else {
-      status_it->second = current_status;
-    }
-  }
-  event_target_chain_.clear();
+  active_target_chain_.clear();
   platform_ref_->UpdatePseudoStatuses(std::move(changes));
 }
 
 bool PlatformEventHandler::IsPointerMoveOutside(
     fml::RefPtr<PlatformEventTarget> target) {
-  if (!target) {
-    return true;
-  }
-
-  std::vector<int32_t> target_chain;
-  while (target && target->ParentTarget() != target) {
-    target_chain.push_back(target->Sign());
-    target = target->ParentTarget();
-  }
-
-  // if the length of the new event response chain is less than
-  // click_target_chain_ or if there are different nodes, it is determined that
-  // the element is removed from the range.
-  if (target_chain.size() < click_target_chain_.size()) {
-    return true;
-  }
-  int num = static_cast<int>(click_target_chain_.size());
-  for (int i = 0; i < num; ++i) {
-    if (click_target_chain_[i] != target_chain[i]) {
+  for (auto sign : click_target_chain_) {
+    if (!target || target->Sign() != sign) {
       return true;
     }
+    target = target->ParentTarget();
   }
   return false;
 }
@@ -743,6 +621,15 @@ std::array<float, 2> PlatformEventHandler::AddTargetPointerMap(
     return {};
   }
   auto dict = target_pointer_map.Table();
+  if (!config_.raw_input_enabled && event.ActionType() == 3) {
+    for (const auto& entry : target_pointer_map_) {
+      const auto sign = entry.second.TargetSign();
+      if (GetEventTarget(sign)) {
+        dict->SetValue(std::to_string(sign), lepus::CArray::Create());
+      }
+    }
+    return {};
+  }
   auto* helper = platform_ref_->GetEventTargetHelper();
   const auto page_offset =
       helper->GetEventRootOffsetToPageRoot(target_tree_sign_);
@@ -752,10 +639,14 @@ std::array<float, 2> PlatformEventHandler::AddTargetPointerMap(
     int pointer_id = event.PointerID()[i];
     if (auto pointer_target = target_pointer_map_.find(pointer_id);
         pointer_target != target_pointer_map_.end()) {
+      if (!config_.raw_input_enabled && event.ActionType() == 2 &&
+          pointer_target->second.IsStationary()) {
+        continue;
+      }
       // Raw samples belong to the Page's capture, even when a selected carrier
       // was rebuilt or this pointer hit no registered target. Compose retains
       // the logical paths; only ordinary events need the original leaf here.
-      auto target = raw_input_enabled_
+      auto target = config_.raw_input_enabled
                         ? target_tree
                         : GetEventTarget(pointer_target->second.TargetSign());
       if (!target) {

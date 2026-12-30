@@ -529,61 +529,70 @@ PlatformEventTargetHelper::GetRootEventTarget() {
 
 fml::RefPtr<PlatformEventTarget> PlatformEventTargetHelper::GetEventTarget(
     int32_t id) {
-  if (auto it = event_targets_.find(id); it != event_targets_.end()) {
-    return it->second;
+  auto* root = FindEventRoot(GetTargetRootId(id));
+  return root ? root->GetTarget(id) : nullptr;
+}
+
+int32_t PlatformEventTargetHelper::GetTargetRootId(int32_t sign) const {
+  auto it = non_page_target_roots_.find(sign);
+  return it == non_page_target_roots_.end() ? kRootId : it->second;
+}
+
+void PlatformEventTargetHelper::RegisterEventTarget(
+    PlatformEventRoot& root, const fml::RefPtr<PlatformEventTarget>& target) {
+  const auto sign = target->Sign();
+  if (!root.targets.insert_or_assign(sign, target).second) {
+    return;
   }
-  return nullptr;
-}
-
-void PlatformEventTargetHelper::ClearEventTargets() {
-  event_targets_.clear();
-  event_target_trees_.clear();
-}
-
-void PlatformEventTargetHelper::RemoveEventTargetsInEventRoot(int32_t root_id) {
-  std::vector<int32_t> removed_signs;
-  for (const auto& it : event_targets_) {
-    const auto& target = it.second;
-    if (target != nullptr && target->RootId() == root_id) {
-      removed_signs.push_back(it.first);
+  const auto previous_id = GetTargetRootId(sign);
+  if (previous_id != root.id) {
+    event_roots_.at(previous_id).targets.erase(sign);
+    if (root.id == kRootId) {
+      non_page_target_roots_.erase(sign);
+    } else {
+      non_page_target_roots_.insert_or_assign(sign, root.id);
     }
   }
-  for (auto sign : removed_signs) {
-    event_targets_.erase(sign);
-  }
+}
+
+PlatformEventRoot* PlatformEventTargetHelper::FindEventRoot(int32_t root_id) {
+  auto it = event_roots_.find(root_id);
+  return it == event_roots_.end() ? nullptr : &it->second;
+}
+
+PlatformEventRoot& PlatformEventTargetHelper::EnsureEventRoot(int32_t root_id) {
+  return event_roots_.try_emplace(root_id, root_id).first->second;
 }
 
 bool PlatformEventTargetHelper::IsActiveEventRoot(int32_t root_id) const {
-  return active_event_root_ids_.count(root_id) > 0;
+  auto it = event_roots_.find(root_id);
+  return it != event_roots_.end() && it->second.active;
 }
 
-void PlatformEventTargetHelper::AddActiveEventRoot(int32_t root_id) {
-  if (root_id == kRootId) {
-    return;
+base::InlineVector<int32_t, 2>
+PlatformEventTargetHelper::GetActiveEventRootIds() const {
+  base::InlineVector<int32_t, 2> ids;
+  for (const auto& [id, root] : event_roots_) {
+    if (id != kRootId && root.active) {
+      ids.push_back(id);
+    }
   }
-  active_event_root_ids_.insert(root_id);
+  return ids;
 }
 
-fml::RefPtr<PlatformEventTarget>
-PlatformEventTargetHelper::RemoveActiveEventRoot(int32_t root_id) {
-  if (root_id == kRootId) {
-    return nullptr;
+void PlatformEventTargetHelper::RemoveEventRoot(int32_t root_id) {
+  auto it = event_roots_.find(root_id);
+  if (root_id != kRootId && it != event_roots_.end()) {
+    for (const auto& entry : it->second.targets) {
+      non_page_target_roots_.erase(entry.first);
+    }
+    event_roots_.erase(it);
   }
-  active_event_root_ids_.erase(root_id);
-  event_root_geometry_.erase(root_id);
-  auto tree = GetEventRootTree(root_id);
-  RemoveEventTargetsInEventRoot(root_id);
-  event_target_trees_.erase(root_id);
-  return tree;
 }
 
-void PlatformEventTargetHelper::ClearActiveEventRoots() {
-  for (const auto root_id : active_event_root_ids_) {
-    RemoveEventTargetsInEventRoot(root_id);
-    event_target_trees_.erase(root_id);
-  }
-  active_event_root_ids_.clear();
-  event_root_geometry_.clear();
+void PlatformEventTargetHelper::ClearEventRoots() {
+  non_page_target_roots_.clear();
+  event_roots_.clear();
 }
 
 bool PlatformEventTargetHelper::SetEventRootOffsetToPageRoot(int32_t root_id,
@@ -592,7 +601,7 @@ bool PlatformEventTargetHelper::SetEventRootOffsetToPageRoot(int32_t root_id,
   if (root_id == kRootId) {
     return false;
   }
-  auto& offset = event_root_geometry_[root_id].offset_to_page_root;
+  auto& offset = EnsureEventRoot(root_id).offset_to_page_root;
   const std::array<float, 2> value{offset_x, offset_y};
   if (offset == value) {
     return false;
@@ -606,12 +615,9 @@ bool PlatformEventTargetHelper::EnsureEventRootOffsetToPageRoot(
   if (GetOSType() != OSType::kHarmony || root_id == kRootId) {
     return true;
   }
-  auto it = event_root_geometry_.find(root_id);
-  if (it != event_root_geometry_.end() && it->second.offset_to_page_root) {
-    return true;
-  }
-  auto root = GetEventRootTree(root_id);
-  if (root && root->IsTransferRoot()) {
+  auto* root = FindEventRoot(root_id);
+  if (root && (root->offset_to_page_root ||
+               (root->tree && root->tree->IsTransferRoot()))) {
     return true;
   }
   auto origin = GetRootOriginOnScreen(root_id);
@@ -626,11 +632,9 @@ bool PlatformEventTargetHelper::EnsureEventRootOffsetToPageRoot(
 
 std::array<float, 2> PlatformEventTargetHelper::GetEventRootOffsetToPageRoot(
     int32_t root_id) const {
-  if (root_id != kRootId) {
-    auto it = event_root_geometry_.find(root_id);
-    if (it != event_root_geometry_.end() && it->second.offset_to_page_root) {
-      return *it->second.offset_to_page_root;
-    }
+  auto it = event_roots_.find(root_id);
+  if (it != event_roots_.end() && it->second.offset_to_page_root) {
+    return *it->second.offset_to_page_root;
   }
   return {};
 }
@@ -640,32 +644,22 @@ bool PlatformEventTargetHelper::SetEventRootSize(int32_t root_id, float width,
   if (root_id == kRootId) {
     return false;
   }
-  auto& size = event_root_geometry_[root_id].size;
+  auto& root = EnsureEventRoot(root_id);
   const std::array<float, 2> value{width, height};
-  if (size == value) {
+  if (root.size == value) {
     return false;
   }
-  size = value;
-  if (auto root = GetEventRootTree(root_id)) {
-    root->SetRootSize(width, height);
+  root.size = value;
+  if (root.tree) {
+    root.tree->SetRootSize(width, height);
   }
   return true;
 }
 
 fml::RefPtr<PlatformEventTarget> PlatformEventTargetHelper::GetEventRootTree(
     int32_t root_id) const {
-  auto tree_it = event_target_trees_.find(root_id);
-  return tree_it == event_target_trees_.end() ? nullptr : tree_it->second;
-}
-
-void PlatformEventTargetHelper::SetEventRootTree(
-    int32_t root_id, const fml::RefPtr<PlatformEventTarget>& root) {
-  if (auto it = event_root_geometry_.find(root_id);
-      root && it != event_root_geometry_.end() && it->second.size) {
-    const auto& size = *it->second.size;
-    root->SetRootSize(size[0], size[1]);
-  }
-  event_target_trees_.insert_or_assign(root_id, root);
+  auto it = event_roots_.find(root_id);
+  return it == event_roots_.end() ? nullptr : it->second.tree;
 }
 
 fml::RefPtr<PlatformEventTarget>
@@ -674,19 +668,31 @@ PlatformEventTargetHelper::ReconstructEventTargetTreeRecursively(
   if (page_renderer == nullptr) {
     return nullptr;
   }
-  auto root_id = page_renderer->GetId();
-  RemoveEventTargetsInEventRoot(root_id);
-  event_target_trees_.erase(root_id);
-  auto root = ReconstructEventTargetTreeRecursively(page_renderer, root_id);
-  if (root != nullptr) {
-    SetEventRootTree(root_id, root);
+  auto& root = EnsureEventRoot(page_renderer->GetId());
+  root.tree = nullptr;
+  for (auto& entry : root.targets) {
+    entry.second = nullptr;
   }
-  return root;
+  root.tree = ReconstructEventTargetTreeRecursively(page_renderer, root);
+  for (auto it = root.targets.begin(); it != root.targets.end();) {
+    if (it->second) {
+      ++it;
+    } else {
+      if (root.id != kRootId) {
+        non_page_target_roots_.erase(it->first);
+      }
+      it = root.targets.erase(it);
+    }
+  }
+  if (root.tree && root.size) {
+    root.tree->SetRootSize((*root.size)[0], (*root.size)[1]);
+  }
+  return root.tree;
 }
 
 fml::RefPtr<PlatformEventTarget>
 PlatformEventTargetHelper::ReconstructEventTargetTreeRecursively(
-    fml::RefPtr<PlatformRendererImpl> page_renderer, int32_t tree_root_id) {
+    fml::RefPtr<PlatformRendererImpl> page_renderer, PlatformEventRoot& root) {
   if (page_renderer == nullptr) {
     return nullptr;
   }
@@ -712,7 +718,7 @@ PlatformEventTargetHelper::ReconstructEventTargetTreeRecursively(
         const int sign = begin.id;
         const auto type = static_cast<PlatformRendererType>(begin.type);
         const auto event_target = fml::MakeRefCounted<PlatformEventTarget>(
-            this, tree_root_id, sign, begin.x, begin.y, begin.w, begin.h);
+            this, root.id, sign, begin.x, begin.y, begin.w, begin.h);
         event_target->SetRendererHostSign(page_renderer->GetId());
         if (sign == page_renderer->GetId()) {
           event_target->SetPlatformRenderer(page_renderer->WeakFromThis());
@@ -725,10 +731,10 @@ PlatformEventTargetHelper::ReconstructEventTargetTreeRecursively(
         event_target->SetLayoutOnly(begin.is_layout_only != 0);
         ApplyEventBundle(event_target,
                          platform_ref_->GetPlatformEventBundle(sign));
-        event_targets_.insert_or_assign(sign, event_target);
+        RegisterEventTarget(root, event_target);
         if (type == PlatformRendererType::kText &&
             platform_ref_->GetTextEventTargetRanges(sign) != nullptr) {
-          AppendInlineTextEventTargets(event_target);
+          AppendInlineTextEventTargets(root, event_target);
         }
         if (root_event_target == nullptr) {
           root_event_target = event_target;
@@ -752,8 +758,8 @@ PlatformEventTargetHelper::ReconstructEventTargetTreeRecursively(
           if (child_renderer->IsOverlay() || child_renderer->IsTransfer()) {
             break;
           }
-          auto child_target = ReconstructEventTargetTreeRecursively(
-              child_renderer, tree_root_id);
+          auto child_target =
+              ReconstructEventTargetTreeRecursively(child_renderer, root);
           if (target_stack.empty() || child_target == nullptr) {
             break;
           }
@@ -798,6 +804,7 @@ bool PlatformEventTargetHelper::TargetIsParentOfAnotherTarget(
 }
 
 void PlatformEventTargetHelper::AppendInlineTextEventTargets(
+    PlatformEventRoot& root,
     const fml::RefPtr<PlatformEventTarget>& text_target) {
   const auto regions =
       platform_ref_->GetTextEventTargetRegions(text_target->Sign());
@@ -856,7 +863,7 @@ void PlatformEventTargetHelper::AppendInlineTextEventTargets(
     target->SetPlatformRendererType(PlatformRendererType::kText);
     ApplyEventBundle(target,
                      platform_ref_->GetPlatformEventBundle(region.sign));
-    event_targets_.insert_or_assign(region.sign, std::as_const(target));
+    RegisterEventTarget(root, target);
     text_target->AddChildTarget(std::move(target));
   }
 }
@@ -1155,8 +1162,7 @@ void PlatformEventTargetHelper::InvokeMethod(
     int32_t id, const std::string& method, const lepus::Value& params,
     base::MoveOnlyClosure<void, int32_t, const lepus::Value&> callback) {
   if (method == "boundingClientRect") {
-    if (auto it = event_targets_.find(id); it != event_targets_.end()) {
-      auto event_target = it->second;
+    if (auto event_target = GetEventTarget(id)) {
       float result[4] = {0, 0, event_target->Width(), event_target->Height()};
       if (!ConvertRectFromTargetToPageRootTarget(result, event_target,
                                                  result)) {
