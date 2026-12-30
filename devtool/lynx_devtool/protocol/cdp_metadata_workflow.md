@@ -528,3 +528,29 @@ Known examples:
   - Note in manual docs that messages with `sessionId` return not implemented.
 - `Template.templateConfigInfo`
   - Note in manual docs that this is a compatibility stub returning an empty result because config info was removed.
+
+## Runtime diagnostics
+
+GN builds default `enable_cdp_contract` to `is_debug`. When enabled,
+GN writes the private, sorted schema table `cdp_contract_data.inc` to the
+build directory. Editing the manifest, upstream schema, generator or custom
+documents regenerates it.
+When disabled, the build omits the generator, table and observation hooks.
+Builds outside GN, including standalone CocoaPods builds, omit these hooks.
+
+The dispatcher checks parameters after selecting an agent. The responder's
+sender checks native replies, including asynchronous legacy replies. View
+and global channels check outgoing CDP events. Messages are forwarded
+unchanged. A diagnostic does not reject a request, insert defaults, change
+the target, or replace an existing error.
+
+The engine delegate matches positive ids within a view. Duplicate ids,
+invalidated contexts, unknown methods and replies older than 30 seconds skip
+result validation. After 256 outstanding requests, validation of new replies
+pauses for that delegate until destruction. This observer cannot isolate
+clients or change response delivery.
+
+Traversal stops at depth 32 or 2048 nodes. Raw strings over 64 KiB or with
+more than 64 opening braces or brackets are skipped before parsing.
+Compressed payloads are not expanded. Warnings use schema names and field
+paths only. Skipped messages are not evidence of protocol conformance.

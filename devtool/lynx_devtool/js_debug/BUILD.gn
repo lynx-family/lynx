@@ -3,6 +3,7 @@
 # LICENSE file in the root directory of this source tree.
 import("../../../core/runtime/js/jsi/v8/v8.gni")
 import("../../../testing/test.gni")
+import("../../base_devtool/native/cdp_contract.gni")
 import("../devtool.gni")
 
 if (is_android) {
@@ -101,6 +102,7 @@ devtool_source_set("devtool_v8_debug") {
 
 devtool_source_set("devtool_common_js_debug") {
   sources = devtool_common_js_debug_sources
+  defines = cdp_contract_defines
   if (!is_android && !is_ios) {
     public_deps =
         [ "../../base_devtool/native/js_inspect:base_devtool_js_inspect" ]
