@@ -1187,7 +1187,7 @@ CSSFragment *Element::GetRelatedCSSFragment() {
   // The host itself belongs to the enclosing tree. Inside it, even an empty
   // shadow fragment replaces the document and component rule sets.
   if (auto *host = GetStyleScopeHost()) {
-    return host->ShadowStyleScope()->Fragment();
+    return host->GetShadowRootStyleScope()->GetCSSFragment();
   }
   if (css_id_ != kInvalidCssId) {
     if (style_sheet_ == nullptr || !style_sheet_->HasIntrinsicStyleSheets()) {
@@ -1896,8 +1896,7 @@ Element::NewPipelineResolveOutcome Element::ResolveCSSStylesNewPipelineCore(
                                                  old_root_font_size);
 
     // Resolve pseudo-element styles for the new pipeline.
-    style_resolver_.ResolvePseudoElementsForNewPipeline(
-        GetRelatedCSSFragment());
+    style_resolver_.ResolvePseudoElements(GetRelatedCSSFragment());
 
     const auto dynamic_style_inputs = BuildDynamicStyleInputsForNewPipeline(
         *resolved_styles.final_style, resolved_styles.resolved_style_map);
@@ -5004,11 +5003,15 @@ bool Element::InvalidatePseudoStatus(
               [this](lynx::perfetto::EventContext ctx) {
                 UpdateTraceDebugInfo(ctx.event());
               });
+  const auto changed =
+      (prev_status ^ current_status) | (previous_state ^ current_status);
+  bool host_invalidated =
+      InvalidateStylesForHostMutation(css::RuleSet::HostMutation(changed));
   auto *css_fragment = GetRelatedCSSFragment();
   if (css_fragment && css_fragment->enable_css_selector()) {
     // If disable the invalidation do nothing
     if (!css_fragment->enable_css_invalidation()) {
-      return false;
+      return host_invalidated;
     }
     css::InvalidationLists invalidation_lists;
     CSSFragment::CollectPseudoChangedInvalidation(
@@ -5042,12 +5045,12 @@ bool Element::InvalidatePseudoStatus(
       }
       needs_resolve |= InvalidateChildren(invalidation_set, true);
     }
-    return needs_resolve;
+    return needs_resolve || host_invalidated;
   }
 
   if (!css_fragment || css_fragment->pseudo_map().empty()) {
     // no need do any pseudo changing logic if no any touch pseudo token
-    return false;
+    return host_invalidated;
   }
 
   bool cascade_pseudo_enabled = element_manager_->GetEnableCascadePseudo();
@@ -5255,7 +5258,7 @@ bool Element::CheckHasInvalidationForClass(const ClassList &old_classes,
 bool Element::InvalidateChildren(css::InvalidationSet *invalidation_set,
                                  bool match_dirty_children) {
   bool invalidated = false;
-  if (invalidation_set->WholeSubtreeInvalid() || !invalidation_set->IsEmpty()) {
+  if (invalidation_set->MayInvalidateDescendants()) {
     VisitStyleInvalidationChildren(
         [invalidation_set, match_dirty_children, &invalidated](Element *child) {
           if (child->is_raw_text() || !child->data_model()) {
@@ -5295,23 +5298,7 @@ void Element::VisitStyleInvalidationChildren(
 }
 
 void Element::UpdateDynamicElementStyleForNewPipeline(
-    uint32_t &style, bool &inner_force_update) {
-  constexpr uint32_t kMediaQueryEnvMask =
-      DynamicCSSStylesManager::kUpdateViewport |
-      DynamicCSSStylesManager::kUpdateScreenMetrics |
-      DynamicCSSStylesManager::kUpdateRem | DynamicCSSStylesManager::kUpdateEm |
-      DynamicCSSStylesManager::kUpdateColorScheme;
-  bool media_query_env_changed = false;
-  if ((is_component() || GetStyleScopeHost()) &&
-      ((style & kMediaQueryEnvMask) != 0 || (dirty_ & kDirtyFontSize))) {
-    media_query_env_changed =
-        StyleResolver::FragmentsHasMediaQueries(GetRelatedCSSFragment());
-    // Shadow elements each check their own sheet during the traversal.
-    if (media_query_env_changed && !GetStyleScopeHost()) {
-      inner_force_update = true;
-    }
-  }
-
+    uint32_t &style, bool &inner_force_update, bool media_query_env_changed) {
   if ((dynamic_style_flags_ > 0 || inner_force_update ||
        media_query_env_changed) &&
       !is_wrapper()) {
@@ -5398,24 +5385,27 @@ void Element::UpdateDynamicElementStyleRecursively(uint32_t style,
   }
   bool inner_force_update = force_update;
 
-  if (element_manager()->EnableNewStylingPipeline() &&
-      !element_manager()->EnableSimpleStyle()) {
-    UpdateDynamicElementStyleForNewPipeline(style, inner_force_update);
-    UpdateDynamicChildrenStyleRecursively(style, inner_force_update);
-    return;
-  }
-
   constexpr uint32_t kMediaQueryEnvMask =
       DynamicCSSStylesManager::kUpdateViewport |
       DynamicCSSStylesManager::kUpdateScreenMetrics |
       DynamicCSSStylesManager::kUpdateRem | DynamicCSSStylesManager::kUpdateEm |
       DynamicCSSStylesManager::kUpdateColorScheme;
-  if ((is_component() || GetStyleScopeHost()) &&
-      ((style & kMediaQueryEnvMask) != 0 || (dirty_ & kDirtyFontSize))) {
-    auto *fragment = GetRelatedCSSFragment();
-    if (StyleResolver::FragmentsHasMediaQueries(fragment)) {
-      MarkSelectorStyleDirty(!GetStyleScopeHost());
-    }
+  using MediaQueryInvalidation = StyleResolver::MediaQueryInvalidation;
+  const auto media_update =
+      ((style & kMediaQueryEnvMask) || (dirty_ & kDirtyFontSize))
+          ? style_resolver_.GetMediaQueryInvalidation()
+          : MediaQueryInvalidation::kNone;
+  if (element_manager()->EnableNewStylingPipeline() &&
+      !element_manager()->EnableSimpleStyle()) {
+    inner_force_update |= media_update == MediaQueryInvalidation::kSubtree;
+    UpdateDynamicElementStyleForNewPipeline(
+        style, inner_force_update,
+        media_update != MediaQueryInvalidation::kNone);
+    UpdateDynamicChildrenStyleRecursively(style, inner_force_update);
+    return;
+  }
+  if (media_update != MediaQueryInvalidation::kNone) {
+    MarkSelectorStyleDirty(media_update == MediaQueryInvalidation::kSubtree);
   }
 
   if (IsOverlay() && (style & DynamicCSSStylesManager::kUpdateScreenMetrics)) {
@@ -5941,8 +5931,8 @@ void Element::UpdateTraceDebugInfo(TraceEvent *event) {
 bool Element::HasAdjacentSiblingRulesForChildren() {
   // When the first level inside a shadow tree changes, it is the shadow
   // sheets (not the host's own rules) that can match its siblings.
-  auto *css_fragment =
-      HasShadowRoot() ? shadow_root_->Fragment() : GetRelatedCSSFragment();
+  auto *css_fragment = HasShadowRoot() ? shadow_root_->GetCSSFragment()
+                                       : GetRelatedCSSFragment();
   return css_fragment && css_fragment->enable_css_selector() &&
          css_fragment->HasAdjacentSiblingRules();
 }

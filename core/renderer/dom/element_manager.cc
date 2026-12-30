@@ -291,7 +291,8 @@ void ElementManager::AdoptStyleSheet(
   if (invalidation.has_touch_pseudo) {
     UpdateTouchPseudoStatus(true);
   }
-  InvalidateStyleSheetScope(host, invalidation.changed_keyframes);
+  InvalidateStyleSheetScope(host, invalidation.changed_keyframes,
+                            invalidation.host_rules_changed);
 }
 
 std::shared_ptr<const css::CascadeLayerMap> ElementManager::GetCascadeLayerMap(
@@ -345,14 +346,17 @@ bool ElementManager::ReplaceStyleSheets(
   if (invalidation.has_touch_pseudo) {
     UpdateTouchPseudoStatus(true);
   }
-  InvalidateStyleSheetScope(host, invalidation.changed_keyframes);
+  InvalidateStyleSheetScope(host, invalidation.changed_keyframes,
+                            invalidation.host_rules_changed);
   return true;
 }
 
 void ElementManager::InvalidateStyleSheetScope(
-    Element *host, const base::LinearFlatSet<base::String> &changed_keyframes) {
+    Element *host, const base::LinearFlatSet<base::String> &changed_keyframes,
+    bool host_rules_changed) {
   if (host) {
-    host->ForEachStyleScopeDescendant([&changed_keyframes](Element *element) {
+    if (host_rules_changed) host->InvalidateMatchedStyle();
+    host->ForEachStyleScopeDescendant([&](Element *element) {
       element->InvalidateStyleSheet(&changed_keyframes);
     });
     return;

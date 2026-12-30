@@ -159,32 +159,38 @@ void RuleSet::AddHostRuleFeatures(const LynxCSSSelector& selector,
   }
 }
 
-bool RuleSet::HostMutation::Matches(const LynxCSSSelector& selector) const {
-  switch (kind) {
-    case kClass:
-    case kClassList: {
-      if (selector.Match() != LynxCSSSelector::kClass) return false;
-      if (kind == kClass) return selector.Value() == names.key->str();
-      const auto contains = [&](const tasm::ClassList& list) {
-        return std::any_of(list.begin(), list.end(), [&](const auto& name) {
-          return name.str() == selector.Value();
-        });
-      };
-      return contains(*classes.previous) != contains(*classes.next);
-    }
-    case kId:
-      return selector.Match() == LynxCSSSelector::kId &&
-             (selector.Value() == names.previous->str() ||
-              selector.Value() == names.key->str());
-    case kPseudo:
-      return (selector.GetPseudoType() == LynxCSSSelector::kPseudoActive &&
-              (states & tasm::kPseudoStateActive)) ||
-             (selector.GetPseudoType() == LynxCSSSelector::kPseudoFocus &&
-              (states & tasm::kPseudoStateFocus)) ||
-             (selector.GetPseudoType() == LynxCSSSelector::kPseudoHover &&
-              (states & tasm::kPseudoStateHover));
+static BASE_NEVER_INLINE bool HostNameEquals(const base::String& name,
+                                             const std::string& value) {
+  return name.str() == value;
+}
+
+static bool HasClass(const tasm::ClassList& classes,
+                     const std::string& selector_class) {
+  for (const auto& name : classes) {
+    if (HostNameEquals(name, selector_class)) return true;
   }
   return false;
+}
+
+bool RuleSet::HostMutation::Matches(const LynxCSSSelector& selector) const {
+  if (kind == kPseudo) {
+    // Hover, focus and active are consecutive; map each to its state bit.
+    const unsigned offset =
+        static_cast<unsigned>(selector.GetPseudoType()) -
+        static_cast<unsigned>(LynxCSSSelector::kPseudoHover);
+    return offset < 3 && (states & ((540673 >> (offset * 8)) & 255));
+  }
+  const auto expected =
+      kind == kId ? LynxCSSSelector::kId : LynxCSSSelector::kClass;
+  if (selector.Match() != expected) return false;
+  const std::string& value = selector.Value();
+  if (kind == kId) {
+    return HostNameEquals(*names.previous, value) ||
+           HostNameEquals(*names.key, value);
+  }
+  if (kind == kClass) return HostNameEquals(*names.key, value);
+  return HasClass(*classes.previous, value) !=
+         (classes.next && HasClass(*classes.next, value));
 }
 
 static bool HostCompoundAffected(const LynxCSSSelector& compound,

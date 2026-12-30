@@ -313,6 +313,18 @@ TEST(InvalidationSetTest, ClassInvalidatesElement) {
 //   EXPECT_FALSE(set->InvalidatesElement(*element));
 // }
 
+TEST(InvalidationSetTest, MayInvalidateDescendants) {
+  auto set = DescendantInvalidationSet::Create();
+  EXPECT_FALSE(set->MayInvalidateDescendants());
+  set->SetInvalidatesSelf();
+  EXPECT_FALSE(set->MayInvalidateDescendants());
+  set->AddClass("item");
+  EXPECT_TRUE(set->MayInvalidateDescendants());
+  set->SetWholeSubtreeInvalid();
+  EXPECT_TRUE(set->IsEmpty());
+  EXPECT_TRUE(set->MayInvalidateDescendants());
+}
+
 // Once we setWholeSubtreeInvalid, we should not keep the HashSets.
 TEST(InvalidationSetTest, SubtreeInvalid_AddBefore) {
   auto set = DescendantInvalidationSet::Create();

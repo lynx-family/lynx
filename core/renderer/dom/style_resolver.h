@@ -51,10 +51,10 @@ class StyleResolver {
   BuildMediaQueryEvaluator(ElementManager* element_manager,
                            Element* owning_element);
 
-  static bool FragmentsHasMediaQueries(CSSFragment* style_sheet);
-  static uint8_t GetFeatureFlags(CSSFragment* style_sheet);
+  enum class MediaQueryInvalidation { kNone, kSelf, kSubtree };
+  MediaQueryInvalidation GetMediaQueryInvalidation() const;
 
-  void ResolveStyle(StyleMap& result, CSSFragment* fragment,
+  void ResolveStyle(StyleMap& result, CSSFragment* containing_tree_styles,
                     CSSVariableMap* changed_css_vars = nullptr);
 
   /**
@@ -123,18 +123,7 @@ class StyleResolver {
 
   void HandleCSSVariables(StyleMap& styles);
 
-  void HandlePseudoElement(CSSFragment* fragment);
-
-  /**
-   * @brief Resolves pseudo-element styles for the new styling pipeline.
-   *
-   * This is the new-pipeline counterpart to HandlePseudoElement(). It iterates
-   * over an extensible registry of supported pseudo-element types and resolves
-   * each applicable one using the existing ResolvePseudoElement() machinery.
-   *
-   * The legacy HandlePseudoElement() is left untouched.
-   */
-  void ResolvePseudoElementsForNewPipeline(CSSFragment* fragment);
+  void ResolvePseudoElements(CSSFragment* containing_tree_styles);
 
   /**
    * @brief Resolves differences between an old and new list of style objects,
@@ -169,7 +158,11 @@ class StyleResolver {
   Element* element() const;
   ElementManager* manager() const;
 
-  void GetCSSStyleNew(AttributeHolder* node, CSSFragment* style_sheet);
+  struct RuleSources;
+  void CollectElementRules(CSSFragment* containing_tree_styles);
+  void CollectSelectorRules(AttributeHolder* node, const RuleSources& sources);
+  void CollectRulesFromStyleSheet(AttributeHolder* node,
+                                  CSSFragment* style_sheet);
 
   void GetCSSStyleForFiber(Element* node, CSSFragment* style_sheet);
 
@@ -180,6 +173,8 @@ class StyleResolver {
 
   void MergeHigherPriorityCSSStyle(const StyleMap& matched);
   void MergeHigherPriorityImportantCSSStyle(const StyleMap& matched);
+
+  static void MergeHostImportantStyles(StyleMap& result);
 
   void SetCSSVariableToNode(const CSSVariableMap& matched);
 
@@ -234,8 +229,8 @@ class StyleResolver {
   InlineTokenVector ParsePseudoCSSTokens(AttributeHolder* node,
                                          const char* selector);
 
-  void ResolvePseudoElement(PseudoState state, CSSFragment* fragment,
-                            Element* element, const char* pseudo_selector);
+  void ResolvePseudoElement(PseudoState state, const RuleSources& sources,
+                            const char* pseudo_selector);
 
   void ParsePseudoCSSTokensForFiber(Element* element, CSSFragment* fragment,
                                     const char* selector, StyleMap& map);
@@ -243,6 +238,8 @@ class StyleResolver {
   static thread_local MatchedVector<const StyleMap*> matched_style_map;
   static thread_local MatchedVector<const StyleMap*>
       matched_important_style_map;
+  static thread_local MatchedVector<const StyleMap*>
+      matched_host_important_style_map;
   static thread_local MatchedVector<const CSSVariableMap*> matched_variable_map;
 
   struct NewPipelineCollectedStyleInputs {
