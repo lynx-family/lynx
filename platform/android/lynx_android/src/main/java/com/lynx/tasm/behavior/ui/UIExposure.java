@@ -7,6 +7,7 @@ package com.lynx.tasm.behavior.ui;
 import android.graphics.RectF;
 import android.util.DisplayMetrics;
 import android.view.Choreographer;
+import android.view.View;
 import androidx.annotation.Nullable;
 import com.lynx.devtoolwrapper.LogBoxLogLevel;
 import com.lynx.devtoolwrapper.LynxBaseInspectorController;
@@ -20,6 +21,7 @@ import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.LynxObserverManager;
 import com.lynx.tasm.behavior.LynxUIOwner;
 import com.lynx.tasm.behavior.event.EventTarget;
+import com.lynx.tasm.behavior.ui.transfer.UITransfer;
 import com.lynx.tasm.event.LynxDetailEvent;
 import com.lynx.tasm.utils.UIThreadUtils;
 import com.lynx.tasm.utils.UnitUtils;
@@ -259,8 +261,8 @@ public class UIExposure extends LynxObserverManager {
     }
   }
 
-  private RectF getUIRect(LynxBaseUI ui) {
-    RectF uiRect = getBoundsOnScreenOfLynxBaseUI(ui);
+  private RectF getUIRect(LynxBaseUI ui, @Nullable RectF targetRect) {
+    RectF uiRect = targetRect != null ? new RectF(targetRect) : getBoundsOnScreenOfLynxBaseUI(ui);
     if (ui.getEnableExposureUIMargin()) {
       // get UI's frame, calculate the needed rect with exposureUIMargin
       float width = uiRect.width();
@@ -336,18 +338,38 @@ public class UIExposure extends LynxObserverManager {
     }
   }
 
+  @Nullable
+  private static View getTransferWrapper(LynxBaseUI ui) {
+    return ui instanceof UITransfer ? ((UIGroup<?>) ui).getChildViewGroup() : null;
+  }
+
   private boolean inWindow(LynxBaseUI ui) {
+    View targetWrapper = getTransferWrapper(ui);
     // if ui's height == 0 || ui's width == 0, return false, see issue:#7731
-    if (ui.getHeight() == 0 || ui.getWidth() == 0) {
+    if (targetWrapper == null && (ui.getHeight() == 0 || ui.getWidth() == 0)) {
       return false;
     }
 
     LynxBaseUI parent = ui;
     ArrayList<LynxBaseUI> parentList = new ArrayList<>();
     boolean skipRootClipping = false;
+    RectF viewRect = null;
     while (parent != null && parent != mRootBodyRef.get()) {
       if (parent instanceof LynxUI && !((LynxUI) parent).isVisible()) {
         return false;
+      }
+      View wrapper = parent == ui ? targetWrapper : getTransferWrapper(parent);
+      if (wrapper != null) {
+        int width = wrapper.getWidth();
+        int height = wrapper.getHeight();
+        if (width == 0 || height == 0) {
+          return false;
+        }
+        int[] location = new int[2];
+        wrapper.getLocationOnScreen(location);
+        viewRect = new RectF(0, 0, width, height);
+        viewRect.offset(location[0], location[1]);
+        break;
       }
       if (parent.getEnableExposureUIClip() == EventTarget.EnableStatus.Enable
           || (parent.getEnableExposureUIClip() == EventTarget.EnableStatus.Undefined
@@ -360,7 +382,7 @@ public class UIExposure extends LynxObserverManager {
       }
       parent = (LynxBaseUI) parent.getParent();
     }
-    RectF uiRect = getUIRect(ui);
+    RectF uiRect = getUIRect(ui, targetWrapper != null ? viewRect : null);
     float exposureAreaRatio = UnitUtils.toPx(ui.getExposureArea());
 
     for (LynxBaseUI parentUI : parentList) {
@@ -370,7 +392,9 @@ public class UIExposure extends LynxObserverManager {
       }
     }
 
-    RectF viewRect = getBoundsOnScreenOfLynxBaseUI(mRootBodyRef.get());
+    if (viewRect == null) {
+      viewRect = getBoundsOnScreenOfLynxBaseUI(mRootBodyRef.get());
+    }
     if (mWindowRect == null) {
       mWindowRect = getWindowRect(ui.getLynxContext());
     }

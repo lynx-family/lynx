@@ -7,7 +7,12 @@
 #import <Lynx/LynxPropsProcessor.h>
 #import <Lynx/LynxUI+Internal.h>
 #import <Lynx/LynxUIScroller.h>
+#import <Lynx/LynxUITransfer.h>
 #import <Lynx/LynxUIView.h>
+
+@interface LynxUIExposure (TransferTest)
+- (BOOL)uiInWindow:(LynxUI *)ui;
+@end
 
 @implementation LynxUIExposureUnitTest
 
@@ -288,6 +293,38 @@
   [mockExposure exposureHandler:nil];
   XCTAssertTrue(mockExposure.uiInWindowMapBefore.count == 1);
   OCMVerifyAll(mockOverlay);
+}
+
+- (void)testTransferExposureUsesWrapperWhenPageAndHostMove {
+  UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 400, 600)];
+  UIView *page = [[UIView alloc] initWithFrame:CGRectMake(10, 20, 200, 150)];
+  [window addSubview:page];
+  LynxRootUI *root = [[LynxRootUI alloc] initWithLynxView:(LynxView *)page];
+  LynxUIContext *context = [LynxUIContext new];
+  context.rootUI = root;
+  root.context = context;
+  LynxUITransfer *transfer = [LynxUITransfer new];
+  transfer.context = context;
+  [root insertChild:transfer atIndex:0];
+  UIView *wrapper = transfer.touchEventSourceView;
+  [window addSubview:wrapper];
+  LynxUIView *child = [[LynxUIView alloc] initWithView:[UIView new]];
+  child.context = context;
+  [transfer insertChild:child atIndex:0];
+  CGRect local = CGRectMake(10, 15, 80, 60);
+  child.frame = local;
+  child.view.frame = local;
+  LynxUIExposure *exposure = OCMPartialMock([LynxUIExposure new]);
+  exposure.rootUI = root;
+  OCMStub([exposure borderOfExposureScreen:child]).andReturn(window.bounds);
+  for (NSNumber *offset in @[ @0, @50 ]) {
+    page.frame = CGRectMake(10, 20 - offset.doubleValue * 10, 200, 150);
+    wrapper.frame = CGRectMake(40, 100 - offset.doubleValue, 200, 100);
+    XCTAssertTrue([exposure uiInWindow:child]);
+  }
+  child.view.frame = CGRectOffset(local, 0, 100);
+  XCTAssertFalse([exposure uiInWindow:child]);
+  [(id)exposure stopMocking];
 }
 
 - (void)testClipExposure {
