@@ -11,6 +11,14 @@ import com.lynx.tasm.behavior.LynxUIMethodConstants;
 final class LayerPropertyAnimationAdapter {
   private LayerPropertyAnimationAdapter() {}
 
+  static void setVideoLayerPlayback(
+      AnimaXPlayer player, String assetId, boolean playing, Callback callback) {
+    if (callback != null) {
+      callback.invoke(LynxUIMethodConstants.METHOD_NOT_FOUND,
+          "Independent video playback is unavailable in this AnimaX SDK.");
+    }
+  }
+
   static void animate(AnimaXPlayer player, ReadableMap params, Callback callback) {
     reportUnavailable(callback);
   }
