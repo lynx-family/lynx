@@ -562,23 +562,50 @@ std::vector<Paragraph::TextBox> ParagraphTTText::GetRectsForRange(
     size_t end,
     Paragraph::RectHeightStyle rect_height_style,
     Paragraph::RectWidthStyle rect_width_style) {
-  std::vector<TextBox> result;
-  start = index_mapper_.ToTTTextPosition(start);
-  end = index_mapper_.ToTTTextRangeEnd(end);
-  // TextLayout's tight bounds API applies to both axes. A request for
-  // tight bounds on only one axis uses the layout bounds.
+  // TextLayout's ink bounds apply to both axes and preserve the expected
+  // edges only for LTR paragraphs. Keep other requests on logical bounds.
 #ifdef CLAY_TTTEXT_HAS_TIGHT_RANGE_BOUNDS
   constexpr bool has_tight_range_bounds = true;
 #else
   constexpr bool has_tight_range_bounds = false;
 #endif
-  // Use logical bounds for RTL paragraphs until range boxes carry run
-  // direction. The ink bounds do not preserve the hit and truncation edges.
-  const bool tight = has_tight_range_bounds &&
+  const bool is_ltr = GetResolvedWriteDirection() == TEXTRA_WRITE_DIRECTION_LTR;
+  const bool tight = has_tight_range_bounds && is_ltr &&
                      rect_height_style == RectHeightStyle::kTight &&
-                     rect_width_style == RectWidthStyle::kTight &&
-                     GetResolvedWriteDirection() == TEXTRA_WRITE_DIRECTION_LTR;
-  for (uint32_t index = 0; index < RegionMetrics().line_count; ++index) {
+                     rect_width_style == RectWidthStyle::kTight;
+  RangeBounds bounds = RangeBounds::kLayout;
+  if (tight) {
+    bounds = RangeBounds::kTight;
+  } else if (rect_height_style == RectHeightStyle::kMax) {
+    bounds = RangeBounds::kFullLineHeight;
+  }
+  return GetRangeRects(start, end, bounds,
+                       is_ltr && rect_width_style == RectWidthStyle::kMax);
+}
+
+std::vector<Paragraph::TextBox> ParagraphTTText::GetRectsForLayoutRange(
+    size_t start,
+    size_t end) {
+  return GetRangeRects(start, end, RangeBounds::kLayout, false);
+}
+
+std::vector<Paragraph::TextBox> ParagraphTTText::GetRangeRects(
+    size_t start,
+    size_t end,
+    RangeBounds bounds,
+    bool extend_width) {
+  if (!region_ || start >= end) {
+    return {};
+  }
+  std::vector<TextBox> result;
+  start = index_mapper_.ToTTTextPosition(start);
+  end = index_mapper_.ToTTTextRangeEnd(end);
+  if (start >= end) {
+    return {};
+  }
+  const bool tight = bounds == RangeBounds::kTight;
+  const auto count = RegionMetrics().line_count;
+  for (uint32_t index = 0; index < count; ++index) {
     textra_text_range_t line{};
     if (textra_text_line_get_char_range(region_.get(), index, &line) !=
             TEXTRA_STATUS_OK ||
@@ -593,9 +620,34 @@ std::vector<Paragraph::TextBox> ParagraphTTText::GetRectsForRange(
     // The C API normalizes both normal and tight bounds to region LTRB.
     if (CheckTTText(textra_text_line_get_bounds(region_.get(), index, &range,
                                                 tight, &rect))) {
+      if (bounds == RangeBounds::kFullLineHeight) {
+        textra_text_line_metrics_t metrics{};
+        if (textra_text_line_get_metrics(region_.get(), index, &metrics) ==
+            TEXTRA_STATUS_OK) {
+          rect.top = metrics.bounds.top;
+          rect.bottom = metrics.bounds.bottom;
+        }
+      }
       result.emplace_back(
           skity::Rect::MakeLTRB(rect.left, rect.top, rect.right, rect.bottom),
           TextDirection::ltr);
+    }
+  }
+  if (extend_width && result.size() > 1) {
+    float max_line_right = std::numeric_limits<float>::lowest();
+    for (uint32_t index = 0; index < count; ++index) {
+      textra_rect_t line{};
+      if (textra_text_line_get_bounds(region_.get(), index, nullptr, false,
+                                      &line) == TEXTRA_STATUS_OK) {
+        max_line_right = std::max(max_line_right, line.right);
+      }
+    }
+    // The last selected line ends at the actual selection endpoint.
+    for (size_t k = 0; k + 1 < result.size(); ++k) {
+      auto& rect = result[k].rect;
+      rect = skity::Rect::MakeLTRB(rect.Left(), rect.Top(),
+                                   std::max(rect.Right(), max_line_right),
+                                   rect.Bottom());
     }
   }
   return result;

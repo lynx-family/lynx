@@ -913,11 +913,9 @@ bool TextView::ClickOnText(size_t glyph_index,
           glyph_index > line_metric.end_index) {
         continue;
       }
-      auto text_boxes = paragraph->GetRectsForRange(
+      auto text_boxes = paragraph->GetRectsForLayoutRange(
           std::max(int(glyph_index) - 1, int(line_metric.start_index)),
-          std::min(glyph_index + 1, line_metric.end_index),
-          txt::Paragraph::RectHeightStyle::kTight,
-          txt::Paragraph::RectWidthStyle::kTight);
+          std::min(glyph_index + 1, line_metric.end_index));
       for (auto box : text_boxes) {
         if (point_by_paragraph.x() >= box.rect.Left() &&
             point_by_paragraph.x() <= box.rect.Right() &&

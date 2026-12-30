@@ -790,18 +790,21 @@ TEST(ParagraphTTTextTest, NormalAndTightRectsShareParagraphCoordinates) {
                                         false, &normal),
             TEXTRA_STATUS_OK);
 
+  const auto inline_boxes = paragraph.GetRectsForLayoutRange(start, end);
+  ASSERT_EQ(inline_boxes.size(), 1u);
+  EXPECT_FLOAT_EQ(inline_boxes[0].rect.Left(), normal.left);
+  EXPECT_FLOAT_EQ(inline_boxes[0].rect.Top(), normal.top);
+  EXPECT_FLOAT_EQ(inline_boxes[0].rect.Right(), normal.right);
+  EXPECT_FLOAT_EQ(inline_boxes[0].rect.Bottom(), normal.bottom);
   const auto normal_boxes =
       paragraph.GetRectsForRange(start, end, Paragraph::RectHeightStyle::kMax,
                                  Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(normal_boxes.size(), 1u);
-  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Left(), normal.left);
-  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Top(), normal.top);
-  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Right(), normal.right);
-  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Bottom(), normal.bottom);
-
-  const auto inline_boxes = paragraph.GetRectsForLayoutRange(start, end);
-  ASSERT_EQ(inline_boxes.size(), 1u);
-  EXPECT_EQ(inline_boxes[0].rect, normal_boxes[0].rect);
+  const auto& metrics = paragraph.GetLineMetrics().front();
+  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Top(),
+                  metrics.baseline - metrics.ascent);
+  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Bottom(),
+                  metrics.baseline + metrics.descent);
 
   const auto tight_boxes =
       paragraph.GetRectsForRange(start, end, Paragraph::RectHeightStyle::kTight,
@@ -824,7 +827,7 @@ TEST(ParagraphTTTextTest, NormalAndTightRectsShareParagraphCoordinates) {
   EXPECT_GE(tight_boxes[0].rect.Left(), normal_boxes[0].rect.Left() - 0.01f);
   EXPECT_LE(tight_boxes[0].rect.Right(), normal_boxes[0].rect.Right() + 0.01f);
 #else
-  EXPECT_EQ(tight_boxes[0].rect, normal_boxes[0].rect);
+  EXPECT_EQ(tight_boxes[0].rect, inline_boxes[0].rect);
 #endif
 }
 
@@ -845,9 +848,7 @@ TEST(ParagraphTTTextTest, RtlTightStylesUseLogicalBounds) {
   ASSERT_EQ(paragraph.GetResolvedWriteDirection(), TEXTRA_WRITE_DIRECTION_RTL);
 
   const size_t end = paragraph.GetTextSize();
-  const auto normal =
-      paragraph.GetRectsForRange(0, end, Paragraph::RectHeightStyle::kMax,
-                                 Paragraph::RectWidthStyle::kMax);
+  const auto normal = paragraph.GetRectsForLayoutRange(0, end);
   const auto tight =
       paragraph.GetRectsForRange(0, end, Paragraph::RectHeightStyle::kTight,
                                  Paragraph::RectWidthStyle::kTight);
@@ -855,6 +856,44 @@ TEST(ParagraphTTTextTest, RtlTightStylesUseLogicalBounds) {
   ASSERT_EQ(tight.size(), 1u);
   EXPECT_GT(normal[0].rect.Right(), normal[0].rect.Left());
   EXPECT_EQ(tight[0].rect, normal[0].rect);
+}
+
+// Multi-line range: one box per overlapping line, all Y coordinates are
+// paragraph-absolute (line baseline based), and the second line sits below
+// the first.
+TEST(ParagraphTTTextTest, ExtendsMaxWidthOnNonFinalLtrSelectionLines) {
+  auto font_collection = CreateFixtureFontCollection();
+  ASSERT_NE(font_collection, nullptr);
+
+  for (const auto direction :
+       {TEXTRA_WRITE_DIRECTION_LTR, TEXTRA_WRITE_DIRECTION_RTL}) {
+    auto paragraph_style = MakeTestParagraphStyle();
+    ASSERT_NE(paragraph_style.get(), nullptr);
+    ASSERT_EQ(textra_paragraph_style_set_write_direction(paragraph_style.get(),
+                                                         direction),
+              TEXTRA_STATUS_OK);
+    ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
+    auto style = MakeFixtureStyle(28.f);
+    paragraph.AddTextRun(style.get(), std::u16string(u"x\ny\nlonger"));
+    paragraph.Layout(300.f);
+
+    const auto layout =
+        paragraph.GetRectsForLayoutRange(0, paragraph.GetTextSize());
+    const auto selected_layout = paragraph.GetRectsForLayoutRange(0, 3);
+    ASSERT_EQ(layout.size(), 3u);
+    ASSERT_EQ(selected_layout.size(), 2u);
+    const auto selection =
+        paragraph.GetRectsForRange(0, 3, Paragraph::RectHeightStyle::kTight,
+                                   Paragraph::RectWidthStyle::kMax);
+    ASSERT_EQ(selection.size(), 2u);
+    if (direction == TEXTRA_WRITE_DIRECTION_LTR) {
+      ASSERT_LT(selected_layout[0].rect.Right(), layout[2].rect.Right());
+      EXPECT_FLOAT_EQ(selection[0].rect.Right(), layout[2].rect.Right());
+    } else {
+      EXPECT_EQ(selection[0].rect, selected_layout[0].rect);
+    }
+    EXPECT_EQ(selection[1].rect, selected_layout[1].rect);
+  }
 }
 
 // Multi-line range: one box per overlapping line, all Y coordinates are
@@ -930,6 +969,20 @@ TEST(ParagraphTTTextTest, MixedRunSizesReturnPerRunBounds) {
   EXPECT_GE(tight[0].rect.Top(), normal[0].rect.Top() - 0.01f);
   EXPECT_LE(tight[0].rect.Bottom(), normal[0].rect.Bottom() + 0.01f);
 
+  const auto small_run = paragraph.GetRectsForLayoutRange(0, 2);
+  const auto small_run_max_height =
+      paragraph.GetRectsForRange(0, 2, Paragraph::RectHeightStyle::kMax,
+                                 Paragraph::RectWidthStyle::kTight);
+  ASSERT_EQ(small_run.size(), 1u);
+  ASSERT_EQ(small_run_max_height.size(), 1u);
+  EXPECT_FLOAT_EQ(small_run_max_height[0].rect.Left(),
+                  small_run[0].rect.Left());
+  EXPECT_FLOAT_EQ(small_run_max_height[0].rect.Right(),
+                  small_run[0].rect.Right());
+  EXPECT_FLOAT_EQ(small_run_max_height[0].rect.Top(), normal[0].rect.Top());
+  EXPECT_FLOAT_EQ(small_run_max_height[0].rect.Bottom(),
+                  normal[0].rect.Bottom());
+
   // Second (larger) run range returns a valid, non-empty box.
   const auto second_run =
       paragraph.GetRectsForRange(2, total, Paragraph::RectHeightStyle::kMax,
@@ -938,10 +991,8 @@ TEST(ParagraphTTTextTest, MixedRunSizesReturnPerRunBounds) {
   EXPECT_GT(second_run[0].rect.Bottom(), second_run[0].rect.Top());
 }
 
-// Limited-support contract: the pinned dependency has one combined tight
-// API, so a hybrid tight/normal style falls back to normal line-metric
-// bounds instead of mixing a tight axis with a normal axis.
-TEST(ParagraphTTTextTest, HybridTightStylesFallBackToNormalBounds) {
+// Hybrid styles use logical bounds on the tight axis.
+TEST(ParagraphTTTextTest, HybridTightStylesUseLogicalBoundsOnTightAxis) {
   auto font_collection = CreateFixtureFontCollection();
   ASSERT_NE(font_collection, nullptr);
 
@@ -952,8 +1003,7 @@ TEST(ParagraphTTTextTest, HybridTightStylesFallBackToNormalBounds) {
   paragraph.AddTextRun(style40.get(), std::u16string(u"Hello"));
   paragraph.Layout(1024);
 
-  const auto normal = paragraph.GetRectsForRange(
-      0, 5, Paragraph::RectHeightStyle::kMax, Paragraph::RectWidthStyle::kMax);
+  const auto normal = paragraph.GetRectsForLayoutRange(0, 5);
   ASSERT_EQ(normal.size(), 1u);
 
   const auto tight_height_only =
@@ -965,12 +1015,13 @@ TEST(ParagraphTTTextTest, HybridTightStylesFallBackToNormalBounds) {
                                  Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(tight_width_only.size(), 1u);
 
-  for (const auto* hybrid : {&tight_height_only[0], &tight_width_only[0]}) {
-    EXPECT_FLOAT_EQ(hybrid->rect.Left(), normal[0].rect.Left());
-    EXPECT_FLOAT_EQ(hybrid->rect.Top(), normal[0].rect.Top());
-    EXPECT_FLOAT_EQ(hybrid->rect.Right(), normal[0].rect.Right());
-    EXPECT_FLOAT_EQ(hybrid->rect.Bottom(), normal[0].rect.Bottom());
-  }
+  EXPECT_EQ(tight_height_only[0].rect, normal[0].rect);
+  EXPECT_FLOAT_EQ(tight_width_only[0].rect.Left(), normal[0].rect.Left());
+  EXPECT_FLOAT_EQ(tight_width_only[0].rect.Right(), normal[0].rect.Right());
+  const auto& line = paragraph.GetLineMetrics().front();
+  EXPECT_FLOAT_EQ(tight_width_only[0].rect.Top(), line.baseline - line.ascent);
+  EXPECT_FLOAT_EQ(tight_width_only[0].rect.Bottom(),
+                  line.baseline + line.descent);
 
   // The combined tight path still produces a no-taller glyph box when both
   // axes request tight bounds.
