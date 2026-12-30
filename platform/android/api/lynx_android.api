@@ -12324,6 +12324,7 @@ public class com::lynx::tasm::behavior::ui::transfer::UITransfer : com::lynx::ta
   public void com.lynx.tasm.behavior.ui.transfer.UITransfer.setTransferId(String transferId);
   public boolean com.lynx.tasm.behavior.ui.transfer.UITransfer.canHaveFlattenChild();
   public boolean com.lynx.tasm.behavior.ui.transfer.UITransfer.isExternalExposureRoot();
+  public boolean com.lynx.tasm.behavior.ui.transfer.UITransfer.isVisible();
   public ViewGroup com.lynx.tasm.behavior.ui.transfer.UITransfer.getChildViewGroup();
   public void com.lynx.tasm.behavior.ui.transfer.UITransfer.onNodeReady();
   public void com.lynx.tasm.behavior.ui.transfer.UITransfer.onPropsUpdated();
