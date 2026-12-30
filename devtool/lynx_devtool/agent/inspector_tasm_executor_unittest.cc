@@ -36,6 +36,7 @@
 #include "core/renderer/dom/fiber/component_element.h"
 #include "core/renderer/dom/fiber/page_element.h"
 #include "core/renderer/dom/fiber/wrapper_element.h"
+#include "core/renderer/dom/fragment/fragment.h"
 #include "core/renderer/dom/vdom/radon/radon_component.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
 #include "core/renderer/template_assembler.h"
@@ -2128,6 +2129,57 @@ TEST_F(InspectorTasmExecutorTest, BuildBoxModelQueryWithLayoutOnlyNodeCase) {
   EXPECT_FALSE(query.is_overlay);
 }
 
+TEST_F(InspectorTasmExecutorTest, FlattenedBoxModelUsesRenderedBounds) {
+  tasm::PageOptions options;
+  options.SetEmbeddedMode(tasm::EmbeddedMode::FRAGMENT_LAYER_RENDER);
+  manager_->SetPageOptions(options);
+  auto root = manager_->CreateFiberElement("view");
+  auto parent = manager_->CreateFiberElement("view");
+  auto child = manager_->CreateFiberElement("view");
+  root->AddChildAt(parent, 0);
+  parent->AddChildAt(child, 0);
+  root->fragment_impl()->has_platform_renderer_ = true;
+  root->EnsureSLNode();
+  parent->EnsureSLNode();
+  child->EnsureSLNode();
+  auto* anchor = root->GetLayoutObject();
+  auto* container = parent->GetLayoutObject();
+  auto* target = child->GetLayoutObject();
+  anchor->AppendChild(container);
+  container->AppendChild(target);
+  anchor->SetBorderBoundWidth(720.2f);
+  anchor->SetBorderBoundHeight(1280.1f);
+  anchor->GetCSSMutableStyle()->SetBorderLeftWidth(2);
+  anchor->GetCSSMutableStyle()->SetBorderTopWidth(3);
+  container->SetBorderBoundLeftFromParentPaddingBound(0.35f);
+  container->SetBorderBoundTopFromParentPaddingBound(106.6f);
+  target->SetBorderBoundLeftFromParentPaddingBound(0.35f);
+  target->SetBorderBoundTopFromParentPaddingBound(936.34287f);
+  target->SetBorderBoundWidth(716.4f);
+  target->SetBorderBoundHeight(234.05713f);
+  target->GetBoxInfo()->padding_[starlight::kTop] = 2.54f;
+  anchor->RoundToPixelGrid(0, 0, 0, 0, true);
+
+  devtool::InspectorBoxModelQuery query;
+  ASSERT_TRUE(element_executor_->BuildBoxModelQuery(child.get(), query));
+  ASSERT_EQ(query.layout_only_nodes.size(), 2U);
+  auto facade = std::make_shared<testing::DevToolPlatformFacadeMock>();
+  facade->InitWithDevToolMediator(devtool_mediator_);
+  auto model = facade->GetBoxModel(query);
+  ASSERT_GE(model.size(), 2U);
+  EXPECT_DOUBLE_EQ(model[0], 716);
+  EXPECT_DOUBLE_EQ(model[1], 232);
+  ASSERT_EQ(facade->transform_value_inputs_.size(), 1U);
+  EXPECT_EQ(facade->transform_value_ids_[0], root->impl_id());
+  const auto& offsets = facade->transform_value_inputs_[0];
+  ASSERT_EQ(offsets.size(), 16U);
+  EXPECT_FLOAT_EQ(offsets[1], 2);
+  EXPECT_FLOAT_EQ(offsets[12], 3);
+  EXPECT_FLOAT_EQ(offsets[13], 1046);
+  EXPECT_FLOAT_EQ(offsets[14], 1);
+  EXPECT_FLOAT_EQ(offsets[15], 0);
+}
+
 TEST_F(InspectorTasmExecutorTest,
        GetDocumentBodyWithBoxModelStoresPathsOutsideJsonCase) {
   auto root = manager_->CreateFiberElement("view");
@@ -2280,6 +2332,60 @@ TEST_F(InspectorTasmExecutorTest,
   EXPECT_EQ(res["result"]["error"]["code"], -32000);
   EXPECT_EQ(res["result"]["error"]["message"].asString(),
             "Could not compute box model.");
+}
+
+TEST_F(InspectorTasmExecutorTest, FLRComputedStylePreservesEqualColumnWidths) {
+  tasm::PageOptions options;
+  options.SetEmbeddedMode(tasm::EmbeddedMode::FRAGMENT_LAYER_RENDER);
+  manager_->SetPageOptions(options);
+  auto facade = std::make_shared<DevToolPlatformFacadeMock>();
+  devtool_mediator_->ui_executor_ =
+      std::make_shared<devtool::InspectorUIExecutor>(devtool_mediator_);
+  facade->InitWithDevToolMediator(devtool_mediator_);
+  facade->transform_value_response_.resize(kBoxModelSize - 2);
+  devtool_mediator_->ui_executor_->SetDevToolPlatformFacade(facade);
+
+  auto root = manager_->CreateFiberElement("view");
+  root->fragment_impl()->has_platform_renderer_ = true;
+  root->EnsureSLNode();
+  root->GetLayoutObject()->SetBorderBoundWidth(101);
+  element_executor_->element_root_ = root.get();
+  auto left = manager_->CreateFiberElement("view");
+  auto right = manager_->CreateFiberElement("view");
+  root->AddChildAt(left, 0);
+  root->AddChildAt(right, 1);
+  for (auto* column : {left.get(), right.get()}) {
+    column->MarkAttached();
+    devtool::ElementInspector::InitForInspector(std::make_tuple(column));
+    column->EnsureSLNode();
+    root->GetLayoutObject()->AppendChild(column->GetLayoutObject());
+    column->GetLayoutObject()->SetBorderBoundWidth(50.5f);
+  }
+  right->GetLayoutObject()->SetBorderBoundLeftFromParentPaddingBound(50.5f);
+  root->GetLayoutObject()->RoundToPixelGrid(0, 0, 0, 0, true);
+
+  for (auto* column : {left.get(), right.get()}) {
+    Json::Value message(Json::objectValue);
+    message["id"] = 1;
+    message["params"]["nodeId"] = devtool::ElementInspector::NodeId(column);
+    element_executor_->DOM_GetBoxModel(message_sender_, message);
+    FlushUITasks();
+    EXPECT_EQ(ReceivedMessage()["result"]["model"]["width"].asInt(),
+              column == left.get() ? 51 : 50);
+
+    element_executor_->GetComputedStyleForNode(
+        std::make_shared<devtool::CDPResponder>(message_sender_, 2),
+        message["params"]);
+    FlushUITasks();
+    const auto response = ReceivedMessage();
+    std::string width;
+    for (const auto& property : response["result"]["computedStyle"]) {
+      if (property["name"] == "width") {
+        width = property["value"].asString();
+      }
+    }
+    EXPECT_EQ(width, "50.5px");
+  }
 }
 
 TEST_F(InspectorTasmExecutorTest, GetComputedStyleForNodeUsesBoxModelCase) {

@@ -234,8 +234,9 @@ class InspectorTasmExecutor
 
   Json::Value GetLayerContentFromElement(lynx::tasm::Element* element);
 
-  bool BuildBoxModelQuery(tasm::Element* element,
-                          InspectorBoxModelQuery& query);
+  enum class BoxModelPurpose { kGeometry, kComputedStyle };
+  bool BuildBoxModelQuery(tasm::Element* element, InspectorBoxModelQuery& query,
+                          BoxModelPurpose purpose = BoxModelPurpose::kGeometry);
 
  public:
   lynx::tasm::Element* GetElementById(int node_id);

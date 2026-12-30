@@ -16,14 +16,35 @@ namespace {
 constexpr size_t kBoxModelSize = 34;
 }  // namespace
 
-InspectorLayoutObjectInfo BuildLayoutObjectInfo(int32_t id,
-                                                SLNode* layout_obj) {
+InspectorLayoutObjectInfo BuildLayoutObjectInfo(int32_t id, SLNode* layout_obj,
+                                                bool use_rendering_layout) {
   InspectorLayoutObjectInfo info;
   info.id = id;
+  info.use_rendering_layout = use_rendering_layout;
   if (layout_obj == nullptr) {
     return info;
   }
   info.has_snapshot = true;
+  if (use_rendering_layout) {
+    const auto& result = layout_obj->GetLayoutResult();
+    info.border_bound_width = result.size_.width_;
+    info.border_bound_height = result.size_.height_;
+    info.layout_padding_left = result.padding_[starlight::kLeft];
+    info.layout_padding_top = result.padding_[starlight::kTop];
+    info.layout_padding_right = result.padding_[starlight::kRight];
+    info.layout_padding_bottom = result.padding_[starlight::kBottom];
+    info.layout_border_left_width = result.border_[starlight::kLeft];
+    info.layout_border_top_width = result.border_[starlight::kTop];
+    info.layout_border_right_width = result.border_[starlight::kRight];
+    info.layout_border_bottom_width = result.border_[starlight::kBottom];
+    info.layout_margin_left = result.margin_[starlight::kLeft];
+    info.layout_margin_top = result.margin_[starlight::kTop];
+    info.layout_margin_right = result.margin_[starlight::kRight];
+    info.layout_margin_bottom = result.margin_[starlight::kBottom];
+    info.offset_left = result.offset_.X();
+    info.offset_top = result.offset_.Y();
+    return info;
+  }
   info.border_bound_width = layout_obj->GetBorderBoundWidth();
   info.border_bound_height = layout_obj->GetBorderBoundHeight();
   info.layout_padding_left = layout_obj->GetLayoutPaddingLeft();
@@ -38,10 +59,8 @@ InspectorLayoutObjectInfo BuildLayoutObjectInfo(int32_t id,
   info.layout_margin_top = layout_obj->GetLayoutMarginTop();
   info.layout_margin_right = layout_obj->GetLayoutMarginRight();
   info.layout_margin_bottom = layout_obj->GetLayoutMarginBottom();
-  info.border_bound_left_from_parent_padding_bound =
-      layout_obj->GetBorderBoundLeftFromParentPaddingBound();
-  info.border_bound_top_from_parent_padding_bound =
-      layout_obj->GetBorderBoundTopFromParentPaddingBound();
+  info.offset_left = layout_obj->GetBorderBoundLeftFromParentPaddingBound();
+  info.offset_top = layout_obj->GetBorderBoundTopFromParentPaddingBound();
   return info;
 }
 
@@ -59,7 +78,8 @@ bool ResolveLayoutObjectInfo(
   if (layout_obj == nullptr) {
     return false;
   }
-  target = BuildLayoutObjectInfo(source.id, layout_obj);
+  target =
+      BuildLayoutObjectInfo(source.id, layout_obj, source.use_rendering_layout);
   return true;
 }
 
@@ -195,19 +215,19 @@ std::vector<double> DevToolPlatformFacade::GetBoxModelInGeneralPlatform(
       InspectorLayoutObjectInfo current_layout_obj;
       if (ResolveLayoutObjectInfo(devtool_mediator_, info,
                                   current_layout_obj)) {
-        layout_only_x += static_cast<float>(
-            current_layout_obj.border_bound_left_from_parent_padding_bound);
-        layout_only_y += static_cast<float>(
-            current_layout_obj.border_bound_top_from_parent_padding_bound);
+        layout_only_x += static_cast<float>(current_layout_obj.offset_left);
+        layout_only_y += static_cast<float>(current_layout_obj.offset_top);
       }
     }
     InspectorLayoutObjectInfo transform_layout_obj;
     if (ResolveLayoutObjectInfo(devtool_mediator_, query.transform_node,
                                 transform_layout_obj)) {
-      layout_only_x +=
-          static_cast<float>(transform_layout_obj.layout_border_left_width);
-      layout_only_y +=
-          static_cast<float>(transform_layout_obj.layout_border_top_width);
+      if (!layout_obj.use_rendering_layout) {
+        layout_only_x +=
+            static_cast<float>(transform_layout_obj.layout_border_left_width);
+        layout_only_y +=
+            static_cast<float>(transform_layout_obj.layout_border_top_width);
+      }
       pad_border_margin_layout[12] = layout_only_x;
       pad_border_margin_layout[13] = layout_only_y;
       pad_border_margin_layout[14] =

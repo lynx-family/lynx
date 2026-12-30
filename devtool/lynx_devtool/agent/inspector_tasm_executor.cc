@@ -235,14 +235,6 @@ struct LayerBoxModelInfo {
   size_t parent_box_model_index = kInvalidBoxModelIndex;
 };
 
-InspectorLayoutObjectInfo BuildLayoutObjectInfo(tasm::Element* element) {
-  if (element == nullptr) {
-    return {};
-  }
-  return lynx::devtool::BuildLayoutObjectInfo(element->impl_id(),
-                                              element->GetLayoutObject());
-}
-
 bool IsVirtualOrWrapper(tasm::Element* element) {
   return element != nullptr && (element->is_virtual() || element->is_wrapper());
 }
@@ -1633,7 +1625,8 @@ void InspectorTasmExecutor::DOM_GetBoxModel(
 }
 
 bool InspectorTasmExecutor::BuildBoxModelQuery(tasm::Element* element,
-                                               InspectorBoxModelQuery& query) {
+                                               InspectorBoxModelQuery& query,
+                                               BoxModelPurpose purpose) {
   CHECK_NULL_AND_LOG_RETURN_VALUE(element, "element is null", false);
   tasm::Element* target = element;
   while (IsVirtualOrWrapper(target)) {
@@ -1641,8 +1634,16 @@ bool InspectorTasmExecutor::BuildBoxModelQuery(tasm::Element* element,
   }
   CHECK_NULL_AND_LOG_RETURN_VALUE(target, "target is null", false);
 
+  const auto* manager = target->element_manager();
+  const bool use_rendering_layout = purpose == BoxModelPurpose::kGeometry &&
+                                    manager &&
+                                    manager->IsFragmentLayerRenderModeOn();
+  auto build_layout_info = [use_rendering_layout](tasm::Element* node) {
+    return BuildLayoutObjectInfo(node->impl_id(), node->GetLayoutObject(),
+                                 use_rendering_layout);
+  };
   query = InspectorBoxModelQuery();
-  query.layout_object = BuildLayoutObjectInfo(target);
+  query.layout_object = build_layout_info(target);
   query.transform_node = query.layout_object;
   std::string tag = target->GetTag().str();
   query.is_overlay = tag == "x-overlay-ng" || tag == "overlay";
@@ -1654,13 +1655,13 @@ bool InspectorTasmExecutor::BuildBoxModelQuery(tasm::Element* element,
   if (!query.has_ui_primitive) {
     tasm::Element* current = target;
     while (current != nullptr && !current->HasUIPrimitive()) {
-      query.layout_only_nodes.push_back(BuildLayoutObjectInfo(current));
+      query.layout_only_nodes.push_back(build_layout_info(current));
       do {
         current = current->parent();
       } while (current != nullptr && current->is_wrapper());
     }
     if (current != nullptr) {
-      query.transform_node = BuildLayoutObjectInfo(current);
+      query.transform_node = build_layout_info(current);
     } else {
       query.transform_node = InspectorLayoutObjectInfo();
     }
@@ -2299,7 +2300,7 @@ void InspectorTasmExecutor::GetComputedStyleForNode(
       dict["font-size"] = lynx::tasm::CSSDecoder::ToPxValue(
           ptr->GetFontSize() / layouts_unit_per_px);
       InspectorBoxModelQuery query;
-      if (BuildBoxModelQuery(ptr, query)) {
+      if (BuildBoxModelQuery(ptr, query, BoxModelPurpose::kComputedStyle)) {
         auto devtool_mediator = devtool_mediator_wp_.lock();
         if (devtool_mediator) {
           devtool_mediator->GetBoxModel(
