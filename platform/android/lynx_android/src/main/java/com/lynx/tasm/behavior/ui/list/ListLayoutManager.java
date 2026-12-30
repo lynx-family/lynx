@@ -209,6 +209,8 @@ public final class ListLayoutManager {
       extends StaggeredGridLayoutManager implements ListLayoutInfo {
     private UIList mList;
     private int mCrossAxisGap;
+    private int mPendingOffsetPosition = RecyclerView.NO_POSITION;
+    private boolean mSpansReady;
     private float mConsumedY;
     private float mConsumedX;
     public static final String TAG = "ListStaggeredGridLayoutManager";
@@ -217,6 +219,65 @@ public final class ListLayoutManager {
       super(spanCount, orientation);
       mCrossAxisGap = gap;
       mList = listRef;
+    }
+
+    @Override
+    public void onDetachedFromWindow(RecyclerView view, RecyclerView.Recycler recycler) {
+      mSpansReady = false;
+      super.onDetachedFromWindow(view, recycler);
+    }
+
+    @Override
+    public void setSpanCount(int spanCount) {
+      if (spanCount != getSpanCount()) {
+        mSpansReady = false;
+      }
+      super.setSpanCount(spanCount);
+    }
+
+    @Override
+    public void scrollToPositionWithOffset(int position, int offset) {
+      mPendingOffsetPosition = position;
+      super.scrollToPositionWithOffset(position, offset);
+    }
+
+    @Override
+    public void scrollToPosition(int position) {
+      mPendingOffsetPosition = RecyclerView.NO_POSITION;
+      super.scrollToPosition(position);
+    }
+
+    @Override
+    public void onLayoutChildren(RecyclerView.Recycler recycler, RecyclerView.State state) {
+      if (!state.isPreLayout() && mPendingOffsetPosition != RecyclerView.NO_POSITION) {
+        int position = mPendingOffsetPosition;
+        mPendingOffsetPosition = RecyclerView.NO_POSITION;
+        if (mSpansReady) {
+          fillNearbyAnchor(position, recycler, state);
+        }
+      }
+      super.onLayoutChildren(recycler, state);
+    }
+
+    private void fillNearbyAnchor(
+        int position, RecyclerView.Recycler recycler, RecyclerView.State state) {
+      int childCount = getChildCount();
+      int viewport = getHeight() - getPaddingTop() - getPaddingBottom();
+      if (position <= 0 || position >= state.getItemCount() || childCount == 0 || viewport <= 0
+          || getOrientation() != VERTICAL || getSpanCount() <= 1 || getReverseLayout()
+          || state.didStructureChange() || mList.isAsyncThreadStrategy()) {
+        return;
+      }
+      int first = getPosition(getChildAt(0));
+      int last = getPosition(getChildAt(childCount - 1));
+      if (first < 0 || last < first) {
+        return;
+      }
+      if (position > last && position - last <= childCount) {
+        super.scrollVerticallyBy(viewport, recycler, state);
+      } else if (position < first && first - position <= childCount) {
+        super.scrollVerticallyBy(-viewport, recycler, state);
+      }
     }
 
     @Override
@@ -255,6 +316,7 @@ public final class ListLayoutManager {
     @Override
     public void onLayoutCompleted(RecyclerView.State state) {
       super.onLayoutCompleted(state);
+      mSpansReady = true;
       mList.onLayoutCompleted();
     }
 

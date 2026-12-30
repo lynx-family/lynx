@@ -736,13 +736,6 @@ public class UIListAdapter extends RecyclerView.Adapter<ListViewHolder> {
         }
       }
 
-      // move items
-      if (mMoveFrom != null) {
-        for (int i = 0; i < mMoveFrom.size(); ++i) {
-          notifyItemMoved(mMoveFrom.getInt(i), mMoveTo.getInt(i));
-        }
-      }
-
       // remove items reversely to avoid other indices being changed
       if (mRemovals != null) {
         for (int i = mRemovals.size() - 1; i >= 0; --i) {
@@ -750,10 +743,63 @@ public class UIListAdapter extends RecyclerView.Adapter<ListViewHolder> {
         }
       }
 
+      if (isNotEmpty(mMoveFrom)) {
+        dispatchMoves();
+      }
+
       // insert items
       if (mInsertions != null) {
         for (int i = 0; i < mInsertions.size(); ++i) {
           notifyItemInserted(mInsertions.getInt(i));
+        }
+      }
+    }
+
+    private int positionWithout(int position, ReadableArray excluded) {
+      int low = 0;
+      int high = excluded == null ? 0 : excluded.size();
+      while (low < high) {
+        int middle = (low + high) >>> 1;
+        if (excluded.getInt(middle) < position) {
+          low = middle + 1;
+        } else {
+          high = middle;
+        }
+      }
+      return position - low;
+    }
+
+    private void dispatchMoves() {
+      int count = mMoveFrom.size();
+      if (count == 1) {
+        notifyItemMoved(positionWithout(mMoveFrom.getInt(0), mRemovals),
+            positionWithout(mMoveTo.getInt(0), mInsertions));
+        return;
+      }
+
+      int[] sources = new int[count];
+      int[] targets = new int[count];
+      for (int index = 0; index < count; ++index) {
+        sources[index] = positionWithout(mMoveFrom.getInt(index), mRemovals);
+        targets[index] = positionWithout(mMoveTo.getInt(index), mInsertions);
+      }
+
+      for (int move = count - 1; move >= 0; --move) {
+        int destination = targets[move];
+        for (int pending = 0; pending < move; ++pending) {
+          if (targets[pending] < targets[move]) {
+            --destination;
+          }
+        }
+        for (int pending = 0; pending < move; ++pending) {
+          if (sources[pending] < destination) {
+            ++destination;
+          } else {
+            ++sources[pending];
+          }
+        }
+        if (sources[move] != destination) {
+          notifyItemMoved(sources[move], destination);
         }
       }
     }
