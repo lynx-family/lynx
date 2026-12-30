@@ -76,14 +76,15 @@ If `actions/checkout` uses a `path:` such as `lynx`, prefix the local Action pat
 | `target-branch` | Comparison target; defaults to PR base branch or push branch. PRs must use the base branch; custom targets are push-only. |
 | `enforce` | Allow a valid service SKIP to skip the business step; default `false`. |
 | `timeout-ms` | Total per-request HTTP timeout, 100–30000 ms; default `5000`. |
+| `reuse-artifact` | On an enforced SKIP, require a verified matched historical access record and expose its run metadata; default `false`. |
 
 ## Outputs
 
-`should-run`, `decision`, `would-be-decision`, `enforced`, `fail-open`, `reason-code`, `evaluation-id`, `config-revision`, `context-path`, `uploaded`, `complete`, `files-accessed`, `record-id`.
+`should-run`, `decision`, `would-be-decision`, `enforced`, `fail-open`, `reason-code`, `evaluation-id`, `config-revision`, `context-path`, `matched-run-id`, `matched-run-attempt`, `matched-checkout-sha`, `uploaded`, `complete`, `files-accessed`, `record-id`.
 
 ## Phase contract
 
-- **check**: Validates inputs, GitHub context, HEAD, and config digest; obtains an OIDC token; POSTs `/api/v1/projects/{project}/evaluations`. It outputs `should-run=false` without creating context only when `enforce: 'true'` and the response is a strictly consistent ENFORCE SKIP; otherwise the job runs. HTTP errors, timeouts, and inconsistent responses fail open, but a valid local context and token still produce a context path for later history collection.
+- **check**: Validates inputs, GitHub context, HEAD, and config digest; obtains an OIDC token; POSTs `/api/v1/projects/{project}/evaluations`. It outputs `should-run=false` without creating context only when `enforce: 'true'` and the response is a strictly consistent ENFORCE SKIP; otherwise the job runs. When `reuse-artifact` is true, an enforced SKIP additionally requires a verified historical access record; otherwise the check runs normally and creates context for fallback collection. Artifact storage is checked by the downstream download step. HTTP errors, timeouts, and inconsistent responses fail open, but a valid local context and token still produce a context path for later history collection.
 - **snapshot**: Revalidates context, workspace, HEAD, and config; detects atime support, resets atime when required, scans the workspace, and writes `snapshot.json.zst` (mode `0600`) plus `context-snapshot.json` in the context directory. It does not use OIDC or call the API.
 - **collect**: Verifies the context and snapshot hash, reads the snapshot, collects atime changes, obtains a new OIDC token, and POSTs `/api/v1/projects/{project}/access-records` as JSON compressed with zstd (`Content-Encoding: zstd`). Invalid context or snapshot data fails open without uploading. Incomplete collections still upload a `complete: false` record; upload failures fail open and never affect the business result.
 

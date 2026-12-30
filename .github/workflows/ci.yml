@@ -19,72 +19,6 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
 
 jobs:
-  darwin-impact-check:
-    runs-on: lynx-ubuntu-22.04-medium
-    outputs:
-      darwin: ${{ steps.filter.outputs.darwin }}
-    steps:
-      - name: Download Source
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          path: lynx
-      - name: Check whether Darwin jobs are affected
-        id: filter
-        run: |
-          set -e
-
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "darwin=true" >> "$GITHUB_OUTPUT"
-            echo "Non-PR event; run Darwin jobs."
-            exit 0
-          fi
-
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-
-          if [ -z "$base" ] || echo "$base" | grep -Eq '^0+$'; then
-            echo "darwin=true" >> "$GITHUB_OUTPUT"
-            echo "Unable to determine a stable base commit; run Darwin jobs."
-            exit 0
-          fi
-
-          merge_base="$(git merge-base "$base" "$head" || true)"
-          if [ -z "$merge_base" ]; then
-            echo "darwin=true" >> "$GITHUB_OUTPUT"
-            echo "Unable to determine merge-base; run Darwin jobs."
-            exit 0
-          fi
-
-          git diff --name-only "$merge_base" "$head" > changed_files.txt
-          cat changed_files.txt
-
-          is_darwin_unaffected_path() {
-            local file="$1"
-            local pattern
-            while IFS= read -r pattern || [ -n "$pattern" ]; do
-              [ -z "$pattern" ] && continue
-              case "$pattern" in \#*) continue ;; esac
-              case "$file" in
-                $pattern) return 0 ;;
-              esac
-            done < .github/ci/darwin-unaffected-paths.txt
-            return 1
-          }
-
-          darwin=false
-          while IFS= read -r file; do
-            [ -z "$file" ] && continue
-            if ! is_darwin_unaffected_path "$file"; then
-              darwin=true
-              break
-            fi
-          done < changed_files.txt
-
-          echo "darwin=$darwin" >> "$GITHUB_OUTPUT"
-          echo "Darwin jobs affected: $darwin"
-
   static-check:
     runs-on: lynx-ubuntu-22.04-medium
     timeout-minutes: 30
@@ -268,8 +202,6 @@ jobs:
           phase: collect
           context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   ios-unittests-check:
-    needs: [darwin-impact-check]
-    if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
     permissions:
@@ -527,8 +459,6 @@ jobs:
           phase: collect
           context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   tasm-darwin-build:
-    needs: [darwin-impact-check]
-    if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
     permissions:
@@ -755,8 +685,6 @@ jobs:
           phase: collect
           context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   tasm-wasm-build:
-    needs: [darwin-impact-check]
-    if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
     permissions:
@@ -961,6 +889,12 @@ jobs:
           phase: collect
           context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   android-explorer-build:
+    outputs:
+      reused: ${{ steps.atime_check.outputs.should-run == 'false' }}
+      artifact-run-id: ${{ steps.atime_check.outputs.matched-run-id || github.run_id }}
+      # A downstream-only rerun still needs the attempt that uploaded the APK.
+      artifact-attempt: ${{ steps.atime_check.outputs.matched-run-attempt || github.run_attempt }}
+      artifact-sha: ${{ steps.atime_check.outputs.matched-checkout-sha || github.sha }}
     runs-on: lynx-ubuntu-22.04-large
     timeout-minutes: 60
     permissions:
@@ -986,6 +920,7 @@ jobs:
           checkout: sha
           enforce: 'true'
           timeout-ms: '30000'
+          reuse-artifact: 'true'
           exclude: |
             node_modules
             .github/actions/atime-job-filter
@@ -1018,6 +953,7 @@ jobs:
         with:
           abi-list: x86,arm64-v8a
           build-params: -PIntegrationTest
+          require-ci-artifact: 'true'
 
       - name: Atime Collect
         if: success() && steps.build.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
@@ -1147,6 +1083,11 @@ jobs:
           build-arch: x64
 
   android-sdk-release:
+    outputs:
+      reused: ${{ steps.atime_check.outputs.should-run == 'false' }}
+      artifact-run-id: ${{ steps.atime_check.outputs.matched-run-id || github.run_id }}
+      artifact-attempt: ${{ steps.atime_check.outputs.matched-run-attempt || github.run_attempt }}
+      artifact-sha: ${{ steps.atime_check.outputs.matched-checkout-sha || github.sha }}
     timeout-minutes: 60
     runs-on: lynx-ubuntu-22.04-large
     permissions:
@@ -1172,6 +1113,7 @@ jobs:
           checkout: sha
           enforce: 'true'
           timeout-ms: '30000'
+          reuse-artifact: 'true'
           exclude: |
             node_modules
             .github/actions/atime-job-filter
@@ -1184,6 +1126,7 @@ jobs:
             tools/envsetup.sh
             tools/hab
             .github/actions/android-sdk-release/action.yml
+            tools/error_code/error_code.yaml
       - name: Python Setup
         if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -1223,10 +1166,10 @@ jobs:
         id: upload
         if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
-        continue-on-error: true
         with:
-          name: android-sdk-release
+          name: android-sdk-release-${{ github.run_attempt }}
           path: '${{ github.workspace }}/lynx/platform/android/build/lynx-android-sdk-0.0.1-alpha.1.zip'
+          if-no-files-found: error
 
       - name: Atime Collect
         if: success() && steps.build.outcome == 'success' && steps.package.outcome == 'success' && steps.upload.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
@@ -1241,19 +1184,62 @@ jobs:
       APPIUM_TEST_SERVER_PORT: 4723
       APPIUM_TEST_SERVER_HOST: 127.0.0.1
     runs-on: lynx-ubuntu-22.04-physical-medium
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Write Atime artifact identity
+        env:
+          ARTIFACT_RUN_ID: ${{ needs.android-explorer-build.outputs.artifact-run-id }}
+          ARTIFACT_ATTEMPT: ${{ needs.android-explorer-build.outputs.artifact-attempt }}
+          ARTIFACT_SHA: ${{ needs.android-explorer-build.outputs.artifact-sha }}
+        run: |
+          if [[ -z "$ARTIFACT_RUN_ID" || -z "$ARTIFACT_ATTEMPT" || -z "$ARTIFACT_SHA" ]]; then
+            echo "Android Explorer artifact identity is missing." >&2
+            exit 1
+          fi
+          printf '%s:%s:%s\n' "$ARTIFACT_RUN_ID" "$ARTIFACT_ATTEMPT" "$ARTIFACT_SHA" > .atime-artifact-id
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: android-e2e-test
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: ${{ needs.android-explorer-build.outputs.reused == 'true' }}
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            .atime-artifact-id
       - name: Python Setup
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
       - name: Install Appium
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           pushd $GITHUB_WORKSPACE/lynx
           source tools/envsetup.sh
@@ -1261,16 +1247,19 @@ jobs:
           pnpm install appium-espresso-driver@4.0.0 -w
           popd
       - name: Setup Java SDK
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           java-version: 17
           distribution: 'zulu'
       - name: Gradle Wrapper Cache
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/cache@d6bd70bf2182b228ff5cfa9539e5f61b0929a1ba # Node 24
         with:
           path: ~/.gradle/wrapper/dists
           key: gradle-8.7-${{ runner.os }}
       - name: Start Android 28 emulator
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           set -x
           target_avd=$(emulator -list-avds | head -n 1)
@@ -1299,11 +1288,14 @@ jobs:
           done
           $ANDROID_HOME/platform-tools/adb devices
       - name: Download Explorer APK
-        uses: lynx-infra/download-artifact@dc0e183cc7050dff1fedf646a76bbcc33e2847ac
+        if: steps.atime_check.outputs.should-run != 'false'
+        uses: lynx-infra/download-artifact@a0d406ef37948a4851e4b84af9749d93e1f6d575
         with:
-          name: android-lynx-explorer
+          name: android-lynx-explorer-${{ needs.android-explorer-build.outputs.artifact-attempt }}
           path: lynx/explorer/android/lynx_explorer/build_temp
+          run-id: ${{ needs.android-explorer-build.outputs.artifact-run-id }}
       - name: Repack and Install Explorer App
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           pushd $GITHUB_WORKSPACE/lynx
           LATEST_VERSION=$(ls -1 "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
@@ -1319,6 +1311,7 @@ jobs:
           java -jar $ANDROID_HOME/build-tools/$LATEST_VERSION/lib/apksigner.jar sign --key $ESPRESSO_SIGN_KEYS_DIR/testkey.pk8 --cert $ESPRESSO_SIGN_KEYS_DIR/testkey.x509.pem  --out $APK_PATH/LynxExplorer-noasan-release-signed.apk $APK_PATH/LynxExplorer-noasan-release.apk
           adb install $APK_PATH/LynxExplorer-noasan-release-signed.apk
       - name: Start Appium server
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           pushd $GITHUB_WORKSPACE/lynx
           source tools/envsetup.sh
@@ -1334,6 +1327,7 @@ jobs:
           popd
           popd
       - name: Check if Appium Server is running
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           max_attempts=10
           attempt=0
@@ -1351,7 +1345,15 @@ jobs:
             echo "Failed to start Appium Server."
             exit 1
           fi
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Run Android E2E Test
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
         with:
           max_attempts: 2
@@ -1366,8 +1368,14 @@ jobs:
             python3 manage.py runtest android_test.core
             echo "TASK_STATUS=success" >> $GITHUB_OUTPUT
         id: run_test
+      - name: Atime Collect
+        if: success() && steps.run_test.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
       - name: Collect Lynx-E2E execution logs
-        if: always()
+        if: always() && steps.atime_check.outputs.should-run != 'false'
         run: |
           TASK_STATUS="${{ steps.run_test.outputs.TASK_STATUS }}"
           if [ -n "$TASK_STATUS" ] && [ "$TASK_STATUS" = "success" ]; then
@@ -1379,7 +1387,7 @@ jobs:
             popd
           fi
       - name: Collect Appium Server logs
-        if: always()
+        if: always() && steps.atime_check.outputs.should-run != 'false'
         run: |
           TASK_STATUS="${{ steps.run_test.outputs.TASK_STATUS }}"
           if [ -n "$TASK_STATUS" ] && [ "$TASK_STATUS" = "success" ]; then
@@ -1395,7 +1403,7 @@ jobs:
             popd
           fi
       - name: Collect Generated Resource Files
-        if: always()
+        if: always() && steps.atime_check.outputs.should-run != 'false'
         run: |
           TASK_STATUS="${{ steps.run_test.outputs.TASK_STATUS }}"
           if [ -n "$TASK_STATUS" ] && [ "$TASK_STATUS" = "success" ]; then
@@ -1412,7 +1420,7 @@ jobs:
           fi
         id: collect_resource
       - name: Upload Generated Resource Files
-        if: always() && steps.collect_resource.outputs.ZIP_RESOURCES == 'success'
+        if: always() && steps.atime_check.outputs.should-run != 'false' && steps.collect_resource.outputs.ZIP_RESOURCES == 'success'
         uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
         continue-on-error: true
         with:
@@ -1423,7 +1431,21 @@ jobs:
     needs: [android-sdk-release]
     timeout-minutes: 15
     runs-on: lynx-ubuntu-22.04-large
+    permissions:
+      contents: read
+      id-token: write
     steps:
+      - name: Download Atime Action Source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/atime-job-filter
+            .github/actions/common-deps
+            .github/workflows
+            dependencies
+            tools
+          path: atime-source
       - name: Download Integeration Demo Source Code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -1431,7 +1453,46 @@ jobs:
           repository: lynx-family/integrating-lynx-demo-projects
           ref: f8230ca6aa1c9e629e30272971d0c03450b13e8e
           path: lynx
+      - name: Write Atime artifact identity
+        working-directory: atime-source
+        env:
+          ARTIFACT_RUN_ID: ${{ needs.android-sdk-release.outputs.artifact-run-id }}
+          ARTIFACT_ATTEMPT: ${{ needs.android-sdk-release.outputs.artifact-attempt }}
+          ARTIFACT_SHA: ${{ needs.android-sdk-release.outputs.artifact-sha }}
+        run: |
+          if [[ -z "$ARTIFACT_RUN_ID" || -z "$ARTIFACT_ATTEMPT" || -z "$ARTIFACT_SHA" ]]; then
+            echo "Android SDK artifact identity is missing." >&2
+            exit 1
+          fi
+          printf '%s:%s:%s\n' "$ARTIFACT_RUN_ID" "$ARTIFACT_ATTEMPT" "$ARTIFACT_SHA" > .atime-artifact-id
+      - name: Atime Check
+        id: atime_check
+        uses: ./atime-source/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: android-integeration-test
+          workspace: ${{ github.workspace }}/atime-source
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: ${{ needs.android-sdk-release.outputs.reused == 'true' }}
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            .atime-artifact-id
       - name: Cherry Pick Commit To Build With Local AAR
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           echo "GITHUB_WORKSPACE: $GITHUB_WORKSPACE"
           git config user.name "GitHub Actions"
@@ -1439,30 +1500,44 @@ jobs:
           git fetch origin d6a90706cc0bfde92d887d666c0139cc62554ee5
           git cherry-pick d6a90706cc0bfde92d887d666c0139cc62554ee5
       - name: Download Lynx SDK Artifacts
-        uses: lynx-infra/download-artifact@dc0e183cc7050dff1fedf646a76bbcc33e2847ac
+        if: steps.atime_check.outputs.should-run != 'false'
+        uses: lynx-infra/download-artifact@a0d406ef37948a4851e4b84af9749d93e1f6d575
         with:
-          name: android-sdk-release
+          name: android-sdk-release-${{ needs.android-sdk-release.outputs.artifact-attempt }}
           path: lynx
+          run-id: ${{ needs.android-sdk-release.outputs.artifact-run-id }}
       - name: Python Setup
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
       - name: Setup Java SDK
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           java-version: 17
           distribution: 'zulu'
       - name: Gradle Wrapper Cache
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/cache@d6bd70bf2182b228ff5cfa9539e5f61b0929a1ba # Node 24
         with:
           path: ~/.gradle/wrapper/dists
           key: gradle-wrapper-${{ runner.os }}
       - name: Setup cache action
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/cache@d6bd70bf2182b228ff5cfa9539e5f61b0929a1ba # Node 24
         with:
           path: ~/.gradle/caches/modules-2
           key: gradle-integration-deps-${{ runner.os }}
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./atime-source/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Build With Local AAR
+        if: steps.atime_check.outputs.should-run != 'false'
         id: build_apk
         run: |
           set -e
@@ -1470,9 +1545,19 @@ jobs:
           python3 shell/prepare_package_with_local_aar.py $GITHUB_WORKSPACE/lynx/lynx-android-sdk-0.0.1-alpha.1.zip 0.0.1-alpha.1
           ./gradlew :app:assembleDebug
           popd
+      - name: Atime Collect
+        if: success() && steps.build_apk.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./atime-source/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
 
   harmony-explorer-build:
     runs-on: lynx-custom-container
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
     container:
       image: ghcr.io/lynx-family/ubuntu24.04-harmony@sha256:da3d7313011f5f0e63a118197d15c005617cf3147282e77b1cd30402dcd142ac
       credentials:
@@ -1487,12 +1572,51 @@ jobs:
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: harmony-explorer-build
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'true'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            .github/actions/harmony-explorer-build/action.yml
+            .habitat
+            dependencies/DEPS
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            tools/vpython_tools/requirements.txt
+            testing/integration_test/test_script/requirements.txt
+            tools/error_code/error_code.yaml
+            tools/performance/performance_observer/definition_yaml_files/PerformanceMetric.yml
       - name: Build Explorer App
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/harmony-explorer-build
+        with:
+          atime-context-path: ${{ steps.atime_check.outputs.context-path }}
 
   harmony-sdk-release:
     timeout-minutes: 180
     runs-on: lynx-custom-container
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
     container:
       image: ghcr.io/lynx-family/ubuntu24.04-harmony@sha256:da3d7313011f5f0e63a118197d15c005617cf3147282e77b1cd30402dcd142ac
       credentials:
@@ -1510,11 +1634,51 @@ jobs:
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: harmony-sdk-release
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'true'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            .habitat
+            dependencies/DEPS
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            tools/vpython_tools/requirements.txt
+            testing/integration_test/test_script/requirements.txt
+            tools/error_code/error_code.yaml
+            tools/performance/performance_observer/definition_yaml_files/PerformanceMetric.yml
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
         with:
           cache-key-prefix: '-container'
       - name: Check OHPM README install command
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -1565,6 +1729,7 @@ jobs:
           print(f'OHPM README checks passed for {checked} HAR module(s).')
           PY
       - name: Prepare OHPM changelogs
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -1608,6 +1773,8 @@ jobs:
               print(f'Prepared {changelog_path}')
           PY
       - name: Build Harmony HARs
+        id: build_hars
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           set -eo pipefail
           source tools/envsetup.sh
@@ -1624,6 +1791,8 @@ jobs:
             --override_version "$HARMONY_CI_VERSION" \
             --verbose
       - name: Validate HARs with ohpm prepublish
+        id: validate_hars
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           set -eo pipefail
           source tools/envsetup.sh
@@ -1644,10 +1813,14 @@ jobs:
             ohpm prepublish "$har"
             echo "::endgroup::"
           done
+      - name: Atime Collect
+        if: success() && steps.build_hars.outcome == 'success' && steps.validate_hars.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
 
   ios-explorer-build:
-    needs: [darwin-impact-check]
-    if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
     strategy:
@@ -1676,6 +1849,7 @@ jobs:
           checkout: sha
           enforce: 'true'
           timeout-ms: '30000'
+          reuse-artifact: ${{ matrix.arch == 'arm64' }}
           exclude: |
             node_modules
             .github/actions/atime-job-filter
@@ -1717,11 +1891,52 @@ jobs:
         id: upload
         if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
-        continue-on-error: true
+        continue-on-error: ${{ matrix.arch != 'arm64' }}
         with:
-          name: ios-explorer-build-${{ matrix.arch }}
+          name: ${{ matrix.arch == 'arm64' && format('ios-explorer-build-arm64-{0}', github.run_attempt) || 'ios-explorer-build-x86_64' }}
           path: '${{ github.workspace }}/lynx/LynxExplorer-${{ matrix.arch }}.app.tar.gz'
+          if-no-files-found: ${{ matrix.arch == 'arm64' && 'error' || 'warn' }}
 
+      - name: Prepare artifact reuse marker
+        if: matrix.arch == 'arm64' && (steps.atime_check.outputs.should-run == 'false' || steps.upload.outcome == 'success')
+        id: artifact_marker
+        env:
+          SHOULD_RUN: ${{ steps.atime_check.outputs.should-run }}
+          MATCHED_RUN_ID: ${{ steps.atime_check.outputs.matched-run-id }}
+          MATCHED_RUN_ATTEMPT: ${{ steps.atime_check.outputs.matched-run-attempt }}
+          MATCHED_CHECKOUT_SHA: ${{ steps.atime_check.outputs.matched-checkout-sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/atime-reuse"
+          if [ "$SHOULD_RUN" = "false" ]; then
+            printf 'reuse:%s:%s:%s\n' "$MATCHED_RUN_ID" "$MATCHED_RUN_ATTEMPT" "$MATCHED_CHECKOUT_SHA"
+          else
+            printf 'current:%s:%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA"
+          fi > "$RUNNER_TEMP/atime-reuse/artifact-id"
+          verification_path="$(mktemp -d "$RUNNER_TEMP/atime-reuse-check.XXXXXX")"
+          printf 'verification-path=%s\n' "$verification_path" >> "$GITHUB_OUTPUT"
+      - name: Upload artifact reuse marker
+        if: steps.artifact_marker.outcome == 'success'
+        uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
+        with:
+          name: ios-explorer-build-arm64-reuse
+          path: ${{ runner.temp }}/atime-reuse/artifact-id
+          if-no-files-found: error
+      - name: Download uploaded artifact reuse marker
+        if: steps.artifact_marker.outcome == 'success'
+        uses: lynx-infra/download-artifact@a0d406ef37948a4851e4b84af9749d93e1f6d575
+        with:
+          name: ios-explorer-build-arm64-reuse
+          path: ${{ steps.artifact_marker.outputs.verification-path }}
+      - name: Verify artifact reuse marker
+        if: steps.artifact_marker.outcome == 'success'
+        env:
+          VERIFICATION_PATH: ${{ steps.artifact_marker.outputs.verification-path }}
+        run: |
+          # A failed overwrite can leave the previous attempt's marker available.
+          if ! cmp -s "$RUNNER_TEMP/atime-reuse/artifact-id" "$VERIFICATION_PATH/artifact-id"; then
+            echo "Uploaded iOS Explorer artifact identity does not match this attempt." >&2
+            exit 1
+          fi
       - name: Atime Collect
         if: success() && steps.build.outcome == 'success' && steps.upload.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
         uses: ./lynx/.github/actions/atime-job-filter
@@ -1729,10 +1944,11 @@ jobs:
           phase: collect
           context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   ios-integration-test:
-    needs: [darwin-impact-check]
-    if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 30
     runs-on: lynx-darwin-15.6.1-medium
+    permissions:
+      contents: read
+      id-token: write
     env:
       LOCAL_POD_NAME: 'local_pod'
       POD_VERSION: '0.0.1-alpha.1.${{ github.run_id }}.${{ github.run_attempt }}'
@@ -1744,15 +1960,58 @@ jobs:
           fetch-depth: 2
           ref: ${{ github.event.pull_request.head.sha }}
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: ios-integration-test
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: ${{ github.event_name == 'pull_request' && 'head' || 'sha' }}
+          enforce: 'true'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            .habitat
+            dependencies/DEPS
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            tools/vpython_tools/requirements.txt
+            testing/integration_test/test_script/requirements.txt
+            Gemfile
+            tools/error_code/error_code.yaml
+            tools/performance/performance_observer/definition_yaml_files/PerformanceMetric.yml
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
       - name: Install brew runtime dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         run: brew install openssl@3 readline libyaml gmp
       - name: Set up Ruby
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1
         with:
           ruby-version: '4.0.5'
       - name: Prepare cocoapods publish source
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |-
           source tools/envsetup.sh
           export LANG=en_US.UTF-8
@@ -1761,6 +2020,7 @@ jobs:
           SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk bundle install
           python3 tools/ios_tools/cocoapods_publish_helper.py --prepare-source --tag $POD_VERSION --version $POD_VERSION --component all
       - name: Publish to Local Pod Source
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |-
           cd $GITHUB_WORKSPACE/lynx
           source tools/envsetup.sh
@@ -1768,6 +2028,7 @@ jobs:
           git config --global user.email "lynx.authors@users.noreply.github.com"
           python3 tools/ios_tools/cocoapods_publish_helper.py --publish_local $LOCAL_POD_NAME --component all
       - name: Download the Demo Project
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
@@ -1775,6 +2036,7 @@ jobs:
           repository: lynx-family/integrating-lynx-demo-projects
           ref: 0ab9340e1e560f07d3d4c4331f8b62b0702d067a
       - name: Setup CocoaPods cache
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/cache@d6bd70bf2182b228ff5cfa9539e5f61b0929a1ba # Node 24
         with:
           path: |
@@ -1787,6 +2049,8 @@ jobs:
           # child dependency version changes also invalidate this third-party cache.
           key: cocoapods-ios-integration-${{ runner.os }}-${{ hashFiles('demo/ios/HelloLynxObjc/Podfile', 'demo/ios/HelloLynxObjc/Podfile.lock', 'lynx/explorer/darwin/ios/lynx_explorer/Podfile.flatten') }}
       - name: Build the Demo Project
+        id: build_demo
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |-
           cd $GITHUB_WORKSPACE
           export LOCAL_POD_SOURCE="file://$HOME/.cocoapods/repos/$LOCAL_POD_NAME"
@@ -1801,10 +2065,20 @@ jobs:
           cd demo/ios/HelloLynxObjc
           export LANG=en_US.UTF-8
           pod install --repo-update
-          rm -rf $GITHUB_WORKSPACE/lynx/*  # Prevent pods and header files from depending on local resources
+          # Keep sources unavailable to the demo while preserving their atimes for collection.
+          # Move the whole checkout on the same filesystem; per-file moves can update atimes.
+          source_backup="$(mktemp -d "$GITHUB_WORKSPACE/.ios-integration-source.XXXXXX")"
+          restore_source() {
+            build_status=$?
+            mv "$source_backup/lynx" "$GITHUB_WORKSPACE/" || exit 1
+            rmdir "$source_backup" || exit 1
+            exit "$build_status"
+          }
+          trap restore_source EXIT
+          mv "$GITHUB_WORKSPACE/lynx" "$source_backup/"
           xcodebuild -workspace Hello-Lynx-OC.xcworkspace/ -scheme Hello-Lynx-OC CODE_SIGNING_ALLOWED=NO build
       - name: Remove generated Pod caches
-        if: always()
+        if: always() && steps.atime_check.outputs.should-run != 'false'
         run: |-
           local_pod_repo="$HOME/.cocoapods/repos/$LOCAL_POD_NAME"
           if [ ! -d "$local_pod_repo" ]; then
@@ -1820,29 +2094,83 @@ jobs:
             find "$local_pod_repo" -type f -name '*.podspec.json' \
               -exec basename {} .podspec.json \; | sort -u
           )
+      - name: Atime Collect
+        if: success() && steps.build_demo.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
 
   ios-e2e-test:
     timeout-minutes: 60
-    needs: [ios-explorer-build, darwin-impact-check]
-    if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
+    needs: [ios-explorer-build]
     env:
       APPIUM_TEST_SERVER_PORT: 4723
       APPIUM_TEST_SERVER_HOST: 127.0.0.1
     runs-on: lynx-darwin-15.6.1-medium
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Download artifact reuse marker
+        uses: lynx-infra/download-artifact@a0d406ef37948a4851e4b84af9749d93e1f6d575
+        with:
+          name: ios-explorer-build-arm64-reuse
+          path: ${{ runner.temp }}/atime-reuse
+      - name: Resolve Explorer App artifact
+        id: reuse
+        run: |
+          IFS=: read -r mode run_id attempt sha < "$RUNNER_TEMP/atime-reuse/artifact-id"
+          if [[ ! "$run_id" =~ ^[1-9][0-9]*$ || ! "$attempt" =~ ^[1-9][0-9]*$ ||
+                ! "$sha" =~ ^[0-9a-f]{40}$ || ( "$mode" != reuse && "$mode" != current ) ||
+                ( "$mode" == current && "$run_id" != "$GITHUB_RUN_ID" ) ]]; then
+            echo "Invalid iOS Explorer artifact identity." >&2
+            exit 1
+          fi
+          printf '%s:%s:%s\n' "$run_id" "$attempt" "$sha" > .atime-artifact-id
+          printf 'mode=%s\nrun-id=%s\nattempt=%s\n' "$mode" "$run_id" "$attempt" >> "$GITHUB_OUTPUT"
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: ios-e2e-test
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: ${{ steps.reuse.outputs.mode == 'reuse' }}
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            .atime-artifact-id
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
       - name: Get iOS simulator SDK version
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           xcodebuild -showsdks | grep -Eo -m 1 "iphonesimulator([0-9]{1,}\.)+[0-9]{1,}" > sdk.txt
           sdkVersion=$(awk '{ sub(/iphonesimulator/,""); print $0 }' sdk.txt)
           echo "SDK_VERSION=$sdkVersion" >> $GITHUB_ENV
       - name: Build WebDriverAgent
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
         with:
           max_attempts: 2
@@ -1864,9 +2192,11 @@ jobs:
               SYMROOT=$GITHUB_WORKSPACE/Build/Products
             popd
       - name: Start iOS Simulator
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           xcrun simctl boot "iPhone 17"
       - name: Install WebDriverAgent to Simulator
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           set -e
           SIMULATOR_UDID=$(xcrun simctl list devices "iOS ${{ env.SDK_VERSION }}" | grep "iPhone 17 (" | grep -oE '[0-9A-F-]{36}')
@@ -1874,6 +2204,7 @@ jobs:
           xcrun simctl install $SIMULATOR_UDID \
             $GITHUB_WORKSPACE/Build/Products/Release-iphonesimulator/WebDriverAgentRunner-Runner.app
       - name: Install Appium
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           pushd $GITHUB_WORKSPACE/lynx
           source tools/envsetup.sh
@@ -1884,16 +2215,20 @@ jobs:
         env:
           npm_config_store_dir: ~/.local/share/pnpm/store
       - name: Download Explorer App
-        uses: lynx-infra/download-artifact@dc0e183cc7050dff1fedf646a76bbcc33e2847ac
+        if: steps.atime_check.outputs.should-run != 'false'
+        uses: lynx-infra/download-artifact@a0d406ef37948a4851e4b84af9749d93e1f6d575
         with:
-          name: ios-explorer-build-arm64
+          name: ios-explorer-build-arm64-${{ steps.reuse.outputs.attempt }}
           path: lynx/explorer/darwin/ios/lynx_explorer/build_temp
+          run-id: ${{ steps.reuse.outputs.run-id }}
       - name: Install Explorer App
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           mkdir -p $GITHUB_WORKSPACE/lynx/explorer/darwin/ios/lynx_explorer/build_temp/LynxExplorer.app
           tar -xzvf $GITHUB_WORKSPACE/lynx/explorer/darwin/ios/lynx_explorer/build_temp/LynxExplorer-arm64.app.tar.gz -C $GITHUB_WORKSPACE/lynx/explorer/darwin/ios/lynx_explorer/build_temp/LynxExplorer.app
           xcrun simctl install $SIMULATOR_UDID $GITHUB_WORKSPACE/lynx/explorer/darwin/ios/lynx_explorer/build_temp/LynxExplorer.app
       - name: Start Appium server
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           pushd $GITHUB_WORKSPACE/lynx
           source tools/envsetup.sh
@@ -1908,6 +2243,7 @@ jobs:
           popd
           popd
       - name: Check if Appium Server is running
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           max_attempts=10
           attempt=0
@@ -1925,7 +2261,15 @@ jobs:
             echo "Failed to start Appium Server."
             exit 1
           fi
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Run iOS E2E Test
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
         with:
           max_attempts: 2
@@ -1944,8 +2288,14 @@ jobs:
             popd
             popd
         id: run_test
+      - name: Atime Collect
+        if: success() && steps.run_test.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
       - name: Collect Lynx-E2E execution logs
-        if: always()
+        if: always() && steps.atime_check.outputs.should-run != 'false'
         run: |
           TASK_STATUS="${{ steps.run_test.outputs.TASK_STATUS }}"
           if [ -n "$TASK_STATUS" ] && [ "$TASK_STATUS" = "success" ]; then
@@ -1957,7 +2307,7 @@ jobs:
             popd
           fi
       - name: Collect Appium Server logs
-        if: always()
+        if: always() && steps.atime_check.outputs.should-run != 'false'
         run: |
           TASK_STATUS="${{ steps.run_test.outputs.TASK_STATUS }}"
           if [ -n "$TASK_STATUS" ] && [ "$TASK_STATUS" = "success" ]; then
@@ -1973,7 +2323,7 @@ jobs:
             popd
           fi
       - name: Collect Generated Resource Files
-        if: always()
+        if: always() && steps.atime_check.outputs.should-run != 'false'
         run: |
           TASK_STATUS="${{ steps.run_test.outputs.TASK_STATUS }}"
           if [ -n "$TASK_STATUS" ] && [ "$TASK_STATUS" = "success" ]; then
@@ -1990,7 +2340,7 @@ jobs:
           fi
         id: collect_resource
       - name: Upload Generated Resource Files
-        if: always() && steps.collect_resource.outputs.ZIP_RESOURCES == 'success'
+        if: always() && steps.atime_check.outputs.should-run != 'false' && steps.collect_resource.outputs.ZIP_RESOURCES == 'success'
         uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
         continue-on-error: true
         with:
@@ -1998,8 +2348,6 @@ jobs:
           path: '${{ github.workspace }}/lynx/testing/integration_test/test_script/screenshots.zip'
 
   clay-macos-build:
-    needs: [darwin-impact-check]
-    if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
     permissions:
@@ -2063,8 +2411,6 @@ jobs:
           phase: collect
           context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   macos-explorer-build:
-    needs: [darwin-impact-check]
-    if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
     strategy:

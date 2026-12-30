@@ -11,6 +11,9 @@ inputs:
     description: Set project properties for gradle when building explorer
     required: false
     default: ''
+  require-ci-artifact:
+    description: Require an attempt-specific APK upload for the downstream CI tests
+    default: 'false'
 
 runs:
   using: composite
@@ -29,9 +32,10 @@ runs:
         pushd explorer/android
         ./gradlew :LynxExplorer:assembleNoasanRelease -Penable_trace=perfetto -PabiList=${{ inputs.abi-list }} --no-daemon ${{ inputs.build-params }}
         popd
-    - name: upload artifact
+    - name: Upload Explorer APK
       uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
-      continue-on-error: true
+      continue-on-error: ${{ inputs.require-ci-artifact != 'true' }}
       with:
-        name: android-lynx-explorer
+        name: ${{ inputs.require-ci-artifact == 'true' && format('android-lynx-explorer-{0}', github.run_attempt) || 'android-lynx-explorer' }}
         path: '${{ github.workspace }}/lynx/explorer/android/lynx_explorer/build/outputs/apk/noasan/release/LynxExplorer-noasan-release.apk'
+        if-no-files-found: ${{ inputs.require-ci-artifact == 'true' && 'error' || 'warn' }}
