@@ -5,10 +5,13 @@
 #include "devtool/lynx_devtool/agent/lynx_devtool_mediator.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "base/include/compiler_specific.h"
 #include "base/include/log/logging.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
@@ -29,6 +32,322 @@ namespace lynx {
 namespace devtool {
 
 namespace {
+
+// Use one dispatch function per executor and argument signature. Keeping the
+// dispatch and task creation out of line lets the command entry points share
+// the generated task code in size-optimized builds.
+#define LYNX_DEVTOOL_DECLARE_COMMAND(method) k##method,
+#define LYNX_DEVTOOL_RUN_MESSAGE_COMMAND(method) \
+  case decltype(command)::k##method:             \
+    executor->method(sender, message);           \
+    return;
+#define LYNX_DEVTOOL_RUN_CDP_COMMAND(method) \
+  case decltype(command)::k##method:         \
+    executor->method(responder, params);     \
+    return;
+
+#define LYNX_DEVTOOL_TASM_MESSAGE_COMMANDS(V) \
+  V(QuerySelector)                            \
+  V(GetAttributes)                            \
+  V(InnerText)                                \
+  V(QuerySelectorAll)                         \
+  V(DOM_Enable)                               \
+  V(DOM_Disable)                              \
+  V(GetDocument)                              \
+  V(DescribeNode)                             \
+  V(GetDocumentWithBoxModel)                  \
+  V(RequestChildNodes)                        \
+  V(DOM_GetBoxModel)                          \
+  V(SetAttributesAsText)                      \
+  V(MarkUndoableState)                        \
+  V(PushNodesByBackendIdsToFrontend)          \
+  V(RemoveNode)                               \
+  V(MoveTo)                                   \
+  V(CopyTo)                                   \
+  V(GetOuterHTML)                             \
+  V(SetOuterHTML)                             \
+  V(SetInspectedNode)                         \
+  V(PerformSearch)                            \
+  V(GetSearchResults)                         \
+  V(DiscardSearchResults)                     \
+  V(GetOriginalNodeIndex)                     \
+  V(GetOriginalNodeSourceInfo)                \
+  V(ScrollIntoViewIfNeeded)                   \
+  V(DOM_Focus)                                \
+  V(DOMEnableDomTree)                         \
+  V(DOMDisableDomTree)                        \
+  V(SetStyleTexts)                            \
+  V(AddRule)
+
+enum class TasmMessageCommand : uint8_t {
+  LYNX_DEVTOOL_TASM_MESSAGE_COMMANDS(LYNX_DEVTOOL_DECLARE_COMMAND)
+};
+
+NO_INLINE void DispatchCommand(InspectorTasmExecutor* executor,
+                               TasmMessageCommand command,
+                               const std::shared_ptr<MessageSender>& sender,
+                               const Json::Value& message) {
+  switch (command) {
+    LYNX_DEVTOOL_TASM_MESSAGE_COMMANDS(LYNX_DEVTOOL_RUN_MESSAGE_COMMAND)
+  }
+}
+
+#undef LYNX_DEVTOOL_TASM_MESSAGE_COMMANDS
+
+#define LYNX_DEVTOOL_TASM_COMMANDS(V) \
+  V(CSS_Enable)                       \
+  V(CSS_Disable)                      \
+  V(GetMatchedStylesForNode)          \
+  V(GetLayersForNode)                 \
+  V(GetComputedStyleForNode)          \
+  V(GetInlineStylesForNode)           \
+  V(GetStyleSheetText)                \
+  V(GetBackgroundColors)              \
+  V(SetStyleSheetText)                \
+  V(CreateStyleSheet)                 \
+  V(StartRuleUsageTracking)           \
+  V(UpdateRuleUsageTracking)          \
+  V(StopRuleUsageTracking)            \
+  V(GetMediaQueries)                  \
+  V(SetMediaText)                     \
+  V(SetSupportsText)                  \
+  V(HighlightNode)                    \
+  V(HideHighlight)                    \
+  V(LynxInvokeUIMethod)               \
+  V(PageGetResourceContent)           \
+  V(GlobalPropsEnable)                \
+  V(GlobalPropsDisable)               \
+  V(GlobalPropsGet)                   \
+  V(GlobalPropsReplace)               \
+  V(LayerTreeEnable)                  \
+  V(LayerTreeDisable)                 \
+  V(AnimationEnable)                  \
+  V(AnimationDisable)                 \
+  V(AnimationGetCurrentTime)          \
+  V(AnimationSeekAnimations)          \
+  V(AnimationSetPaused)               \
+  V(AnimationReleaseAnimations)       \
+  V(CompositingReasons)               \
+  V(LynxGetProperties)                \
+  V(LynxGetData)                      \
+  V(LynxGetComponentId)               \
+  V(TemplateGetTemplateApiInfo)
+
+enum class TasmCommand : uint8_t {
+  LYNX_DEVTOOL_TASM_COMMANDS(LYNX_DEVTOOL_DECLARE_COMMAND)
+};
+
+NO_INLINE void DispatchCommand(InspectorTasmExecutor* executor,
+                               TasmCommand command,
+                               const std::shared_ptr<CDPResponder>& responder,
+                               const Json::Value& params) {
+  switch (command) { LYNX_DEVTOOL_TASM_COMMANDS(LYNX_DEVTOOL_RUN_CDP_COMMAND) }
+}
+
+#undef LYNX_DEVTOOL_TASM_COMMANDS
+
+#define LYNX_DEVTOOL_UI_COMMANDS(V) \
+  V(StartScreencast)                \
+  V(StopScreencast)                 \
+  V(ScreencastFrameAck)             \
+  V(PageEnable)                     \
+  V(PageCanEmulate)                 \
+  V(PageCanScreencast)              \
+  V(PageGetResourceTree)            \
+  V(PageReload)                     \
+  V(PageNavigate)                   \
+  V(GetScreenshot)                  \
+  V(UITree_Enable)                  \
+  V(UITree_Disable)                 \
+  V(GetLynxUITree)                  \
+  V(GetUIInfoForNode)               \
+  V(SetUIStyle)                     \
+  V(EmulateTouchFromMouseEvent)     \
+  V(DispatchMouseEvent)             \
+  V(DispatchTouchEvent)             \
+  V(InsertText)                     \
+  V(DispatchKeyEvent)               \
+  V(SynthesizeTapGesture)           \
+  V(SynthesizePinchGesture)         \
+  V(SynthesizeScrollGesture)        \
+  V(PerformanceEnable)              \
+  V(PerformanceDisable)             \
+  V(getAllTimingInfo)               \
+  V(getAllPerformanceEntries)       \
+  V(LynxSetLogLevel)                \
+  V(LynxGetRectToWindow)            \
+  V(LynxTransferData)               \
+  V(LynxGetViewLocationOnScreen)    \
+  V(LynxSendEventToVM)              \
+  V(TemplateGetTemplateData)        \
+  V(TemplateGetTemplateJsInfo)
+
+enum class UICommand : uint8_t {
+  LYNX_DEVTOOL_UI_COMMANDS(LYNX_DEVTOOL_DECLARE_COMMAND)
+};
+
+NO_INLINE void DispatchCommand(InspectorUIExecutor* executor, UICommand command,
+                               const std::shared_ptr<CDPResponder>& responder,
+                               const Json::Value& params) {
+  switch (command) { LYNX_DEVTOOL_UI_COMMANDS(LYNX_DEVTOOL_RUN_CDP_COMMAND) }
+}
+
+#undef LYNX_DEVTOOL_UI_COMMANDS
+
+#define LYNX_DEVTOOL_DEFAULT_COMMANDS(V) \
+  V(LogEnable)                           \
+  V(LogDisable)                          \
+  V(LogClear)                            \
+  V(NetworkEnable)                       \
+  V(NetworkDisable)                      \
+  V(NetworkGetResponseBody)              \
+  V(NetworkGetRequestPostData)           \
+  V(LynxSetTraceMode)                    \
+  V(LynxGetVersion)
+
+enum class DevToolCommand : uint8_t {
+  LYNX_DEVTOOL_DEFAULT_COMMANDS(LYNX_DEVTOOL_DECLARE_COMMAND)
+};
+
+NO_INLINE void DispatchCommand(InspectorDefaultExecutor* executor,
+                               DevToolCommand command,
+                               const std::shared_ptr<CDPResponder>& responder,
+                               const Json::Value& params) {
+  switch (command) {
+    LYNX_DEVTOOL_DEFAULT_COMMANDS(LYNX_DEVTOOL_RUN_CDP_COMMAND)
+  }
+}
+
+#undef LYNX_DEVTOOL_DEFAULT_COMMANDS
+
+#define LYNX_DEVTOOL_WHITE_BOARD_COMMANDS(V) \
+  V(WhiteBoardEnable)                        \
+  V(WhiteBoardDisable)                       \
+  V(WhiteBoardSetSharedData)                 \
+  V(WhiteBoardGetSharedData)                 \
+  V(WhiteBoardRemoveSharedData)              \
+  V(WhiteBoardClear)
+
+enum class WhiteBoardCommand : uint8_t {
+  LYNX_DEVTOOL_WHITE_BOARD_COMMANDS(LYNX_DEVTOOL_DECLARE_COMMAND)
+};
+
+template <typename Executor>
+NO_INLINE void DispatchCommand(Executor* executor, WhiteBoardCommand command,
+                               const std::shared_ptr<CDPResponder>& responder,
+                               const Json::Value& params) {
+  switch (command) {
+    LYNX_DEVTOOL_WHITE_BOARD_COMMANDS(LYNX_DEVTOOL_RUN_CDP_COMMAND)
+  }
+}
+
+#undef LYNX_DEVTOOL_WHITE_BOARD_COMMANDS
+
+#undef LYNX_DEVTOOL_RUN_CDP_COMMAND
+#undef LYNX_DEVTOOL_RUN_MESSAGE_COMMAND
+#undef LYNX_DEVTOOL_DECLARE_COMMAND
+
+enum class TasmNotification : uint8_t {
+  kGlobalPropsChanged,
+  kSendLayerTreeDidChangeEvent,
+  kSendLayoutTree,
+};
+
+NO_INLINE void DispatchCommand(InspectorTasmExecutor* executor,
+                               TasmNotification command) {
+  switch (command) {
+    case TasmNotification::kGlobalPropsChanged:
+      executor->GlobalPropsChanged();
+      return;
+    case TasmNotification::kSendLayerTreeDidChangeEvent:
+      executor->SendLayerTreeDidChangeEvent();
+      return;
+    case TasmNotification::kSendLayoutTree:
+      executor->SendLayoutTree();
+      return;
+  }
+}
+
+enum class UIElementCommand : uint8_t {
+  kScrollIntoView,
+  kFocus,
+};
+
+NO_INLINE void DispatchCommand(InspectorUIExecutor* executor,
+                               UIElementCommand command, int node_id) {
+  switch (command) {
+    case UIElementCommand::kScrollIntoView:
+      executor->ScrollIntoView(node_id);
+      return;
+    case UIElementCommand::kFocus:
+      executor->Focus(node_id);
+      return;
+  }
+}
+
+NO_INLINE void RunTaskOnRunner(const fml::RefPtr<fml::TaskRunner>& runner,
+                               base::closure&& task, bool run_now) {
+  if (run_now) {
+    fml::TaskRunner::RunNowOrPostTask(runner, std::move(task));
+  } else {
+    runner->PostTask(std::move(task));
+  }
+}
+
+template <typename Executor, typename Command, typename... Args>
+NO_INLINE bool ScheduleCommandWithMode(
+    const fml::RefPtr<fml::TaskRunner>& runner, bool run_now,
+    const std::shared_ptr<Executor>& executor, Command command,
+    const Args&... args) {
+  if (!runner) {
+    return false;
+  }
+  RunTaskOnRunner(
+      runner,
+      [executor = executor, command, args...] {
+        DispatchCommand(executor.get(), command, args...);
+      },
+      run_now);
+  return true;
+}
+
+template <typename Executor, typename Command, typename... Args>
+bool ScheduleCommand(const fml::RefPtr<fml::TaskRunner>& runner,
+                     const std::shared_ptr<Executor>& executor, Command command,
+                     const Args&... args) {
+  return ScheduleCommandWithMode(runner, true, executor, command, args...);
+}
+
+NO_INLINE void SendCommandError(const std::shared_ptr<CDPResponder>& responder,
+                                CDPErrorCode code, const char* message) {
+  responder->SendError(code, message);
+}
+
+template <typename Executor, typename Command>
+NO_INLINE void ScheduleCommandOrReply(
+    const fml::RefPtr<fml::TaskRunner>& runner,
+    const std::shared_ptr<Executor>& executor, Command command,
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params,
+    CDPErrorCode code, const char* message, bool require_executor = false) {
+  if ((require_executor && !executor) ||
+      !ScheduleCommand(runner, executor, command, responder, params)) {
+    SendCommandError(responder, code, message);
+  }
+}
+
+NO_INLINE void ScheduleWhiteBoardCommand(
+    const fml::RefPtr<fml::TaskRunner>& tasm_runner,
+    const std::shared_ptr<InspectorTasmExecutor>& tasm_executor,
+    const fml::RefPtr<fml::TaskRunner>& js_runner,
+    const std::shared_ptr<InspectorJavaScriptDebuggerImpl>& js_debugger,
+    WhiteBoardCommand command, const std::shared_ptr<CDPResponder>& responder,
+    const Json::Value& params) {
+  if (tasm_runner) {
+    ScheduleCommand(tasm_runner, tasm_executor, command, responder, params);
+  } else {
+    ScheduleCommand(js_runner, js_debugger, command, responder, params);
+  }
+}
 
 int GenerateViewId() {
   static base::NoDestructor<std::atomic<int>> id{1};
@@ -263,276 +582,179 @@ void LynxDevToolMediator::SetTag(const std::string& tag) {
 void LynxDevToolMediator::QuerySelector(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->QuerySelector(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kQuerySelector, sender, message);
 }
 
 void LynxDevToolMediator::GetAttributes(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->GetAttributes(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kGetAttributes, sender, message);
 }
 
 void LynxDevToolMediator::InnerText(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->InnerText(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kInnerText, sender, message);
 }
 
 void LynxDevToolMediator::QuerySelectorAll(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->QuerySelectorAll(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kQuerySelectorAll, sender, message);
 }
 
 void LynxDevToolMediator::DOM_Enable(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->DOM_Enable(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kDOM_Enable, sender, message);
 }
 
 void LynxDevToolMediator::DOM_Disable(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->DOM_Disable(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kDOM_Disable, sender, message);
 }
 
 void LynxDevToolMediator::GetDocument(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->GetDocument(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kGetDocument, sender, message);
 }
 
 void LynxDevToolMediator::DescribeNode(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->DescribeNode(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kDescribeNode, sender, message);
 }
 
 void LynxDevToolMediator::GetDocumentWithBoxModel(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_, [element_executor = element_executor_,
-                                        sender, message]() {
-      element_executor->GetDocumentWithBoxModel(sender, message);
-    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kGetDocumentWithBoxModel, sender,
+                  message);
 }
 
 void LynxDevToolMediator::RequestChildNodes(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->RequestChildNodes(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kRequestChildNodes, sender, message);
 }
 
 void LynxDevToolMediator::DOM_GetBoxModel(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->DOM_GetBoxModel(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kDOM_GetBoxModel, sender, message);
 }
 
 void LynxDevToolMediator::SetAttributesAsText(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->SetAttributesAsText(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kSetAttributesAsText, sender, message);
 }
 
 void LynxDevToolMediator::MarkUndoableState(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->MarkUndoableState(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kMarkUndoableState, sender, message);
 }
 
 void LynxDevToolMediator::PushNodesByBackendIdsToFrontend(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_, [element_executor = element_executor_,
-                                        sender, message]() {
-      element_executor->PushNodesByBackendIdsToFrontend(sender, message);
-    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kPushNodesByBackendIdsToFrontend, sender,
+                  message);
 }
 
 void LynxDevToolMediator::RemoveNode(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->RemoveNode(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kRemoveNode, sender, message);
 }
 
 void LynxDevToolMediator::MoveTo(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->MoveTo(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kMoveTo, sender, message);
 }
 
 void LynxDevToolMediator::CopyTo(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->CopyTo(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kCopyTo, sender, message);
 }
 
 void LynxDevToolMediator::GetOuterHTML(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->GetOuterHTML(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kGetOuterHTML, sender, message);
 }
 
 void LynxDevToolMediator::SetOuterHTML(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->SetOuterHTML(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kSetOuterHTML, sender, message);
 }
 
 void LynxDevToolMediator::SetInspectedNode(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->SetInspectedNode(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kSetInspectedNode, sender, message);
 }
 
 void LynxDevToolMediator::PerformSearch(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->PerformSearch(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kPerformSearch, sender, message);
 }
 
 void LynxDevToolMediator::GetSearchResults(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->GetSearchResults(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kGetSearchResults, sender, message);
 }
 
 void LynxDevToolMediator::DiscardSearchResults(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->DiscardSearchResults(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kDiscardSearchResults, sender, message);
 }
 
 void LynxDevToolMediator::GetOriginalNodeIndex(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->GetOriginalNodeIndex(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kGetOriginalNodeIndex, sender, message);
 }
 
 void LynxDevToolMediator::GetOriginalNodeSourceInfo(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_, [element_executor = element_executor_,
-                                        sender, message]() {
-      element_executor->GetOriginalNodeSourceInfo(sender, message);
-    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kGetOriginalNodeSourceInfo, sender,
+                  message);
 }
 
 void LynxDevToolMediator::GetNodeForLocation(
@@ -549,44 +771,39 @@ void LynxDevToolMediator::GetNodeForLocation(
 void LynxDevToolMediator::ScrollIntoViewIfNeeded(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  RunOnTASMThread([sender, message, executor = element_executor_] {
-    executor->ScrollIntoViewIfNeeded(sender, message);
-  });
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kScrollIntoViewIfNeeded, sender, message);
 }
 
 void LynxDevToolMediator::DOM_Focus(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  RunOnTASMThread([sender, message, executor = element_executor_] {
-    executor->DOM_Focus(sender, message);
-  });
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kDOM_Focus, sender, message);
 }
 
 void LynxDevToolMediator::DOMEnableDomTree(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  RunOnTASMThread([sender, message, executor = element_executor_] {
-    executor->DOMEnableDomTree(sender, message);
-  });
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kDOMEnableDomTree, sender, message);
 }
 
 void LynxDevToolMediator::DOMDisableDomTree(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  RunOnTASMThread([sender, message, executor = element_executor_] {
-    executor->DOMDisableDomTree(sender, message);
-  });
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kDOMDisableDomTree, sender, message);
 }
 
 void LynxDevToolMediator::ScrollIntoView(int node_id) {
-  RunOnUIThread([executor = ui_executor_, node_id] {
-    executor->ScrollIntoView(node_id);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_,
+                  UIElementCommand::kScrollIntoView, node_id);
 }
 
 void LynxDevToolMediator::Focus(int node_id) {
-  RunOnUIThread(
-      [executor = ui_executor_, node_id] { executor->Focus(node_id); });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UIElementCommand::kFocus,
+                  node_id);
 }
 
 void LynxDevToolMediator::PageReload(bool ignore_cache) {
@@ -599,219 +816,171 @@ void LynxDevToolMediator::PageReload(bool ignore_cache) {
 void LynxDevToolMediator::CSS_Enable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->CSS_Enable(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor, TasmCommand::kCSS_Enable,
+                         responder, params, CDPErrorCode::ServerError,
+                         "CSS target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::CSS_Disable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->CSS_Disable(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor, TasmCommand::kCSS_Disable,
+                         responder, params, CDPErrorCode::ServerError,
+                         "CSS target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::GetMatchedStylesForNode(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->GetMatchedStylesForNode(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      tasm_task_runner_, executor, TasmCommand::kGetMatchedStylesForNode,
+      responder, params, CDPErrorCode::ServerError, "CSS target is unavailable",
+      /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::GetLayersForNode(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->GetLayersForNode(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor,
+                         TasmCommand::kGetLayersForNode, responder, params,
+                         CDPErrorCode::ServerError, "CSS target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::GetComputedStyleForNode(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->GetComputedStyleForNode(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      tasm_task_runner_, executor, TasmCommand::kGetComputedStyleForNode,
+      responder, params, CDPErrorCode::ServerError, "CSS target is unavailable",
+      /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::GetInlineStylesForNode(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->GetInlineStylesForNode(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      tasm_task_runner_, executor, TasmCommand::kGetInlineStylesForNode,
+      responder, params, CDPErrorCode::ServerError, "CSS target is unavailable",
+      /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::SetStyleTexts(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->SetStyleTexts(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kSetStyleTexts, sender, message);
 }
 
 void LynxDevToolMediator::GetStyleSheetText(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->GetStyleSheetText(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor,
+                         TasmCommand::kGetStyleSheetText, responder, params,
+                         CDPErrorCode::ServerError, "CSS target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::GetBackgroundColors(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->GetBackgroundColors(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor,
+                         TasmCommand::kGetBackgroundColors, responder, params,
+                         CDPErrorCode::ServerError, "CSS target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::SetStyleSheetText(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->SetStyleSheetText(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor,
+                         TasmCommand::kSetStyleSheetText, responder, params,
+                         CDPErrorCode::ServerError, "CSS target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::CreateStyleSheet(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->CreateStyleSheet(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor,
+                         TasmCommand::kCreateStyleSheet, responder, params,
+                         CDPErrorCode::ServerError, "CSS target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::AddRule(
     const std::shared_ptr<lynx::devtool::MessageSender>& sender,
     const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->AddRule(sender, message);
-                    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmMessageCommand::kAddRule, sender, message);
 }
 
 void LynxDevToolMediator::StartRuleUsageTracking(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->StartRuleUsageTracking(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      tasm_task_runner_, executor, TasmCommand::kStartRuleUsageTracking,
+      responder, params, CDPErrorCode::ServerError, "CSS target is unavailable",
+      /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::UpdateRuleUsageTracking(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->UpdateRuleUsageTracking(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      tasm_task_runner_, executor, TasmCommand::kUpdateRuleUsageTracking,
+      responder, params, CDPErrorCode::ServerError, "CSS target is unavailable",
+      /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::StopRuleUsageTracking(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->StopRuleUsageTracking(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor,
+                         TasmCommand::kStopRuleUsageTracking, responder, params,
+                         CDPErrorCode::ServerError, "CSS target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::GetMediaQueries(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->GetMediaQueries(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor,
+                         TasmCommand::kGetMediaQueries, responder, params,
+                         CDPErrorCode::ServerError, "CSS target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::SetMediaText(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->SetMediaText(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor,
+                         TasmCommand::kSetMediaText, responder, params,
+                         CDPErrorCode::ServerError, "CSS target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::SetSupportsText(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->SetSupportsText(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "CSS target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor,
+                         TasmCommand::kSetSupportsText, responder, params,
+                         CDPErrorCode::ServerError, "CSS target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::HighlightNode(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_, [element_executor = element_executor_,
-                                        responder, params]() {
-      element_executor->HighlightNode(responder, params);
-    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmCommand::kHighlightNode, responder, params);
 }
 
 void LynxDevToolMediator::HideHighlight(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_, [element_executor = element_executor_,
-                                        responder, params]() {
-      element_executor->HideHighlight(responder, params);
-    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmCommand::kHideHighlight, responder, params);
 }
 
 void LynxDevToolMediator::Destroy() {
@@ -873,12 +1042,10 @@ bool LynxDevToolMediator::RunOnTASMThread(lynx::base::closure&& closure,
 void LynxDevToolMediator::LynxInvokeUIMethod(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([responder, params, executor] {
-        executor->LynxInvokeUIMethod(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::InternalError,
-                         "The TASM thread is not available");
-  }
+  ScheduleCommandOrReply(
+      tasm_task_runner_, executor, TasmCommand::kLynxInvokeUIMethod, responder,
+      params, CDPErrorCode::InternalError, "The TASM thread is not available",
+      /*require_executor=*/true);
 }
 
 bool LynxDevToolMediator::RunOnUIThread(lynx::base::closure&& closure,
@@ -901,83 +1068,71 @@ bool LynxDevToolMediator::RunOnDevToolThread(lynx::base::closure&& closure,
 
 void LynxDevToolMediator::StartScreencast(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-    ui_executor->StartScreencast(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UICommand::kStartScreencast,
+                  responder, params);
 }
 
 void LynxDevToolMediator::StopScreencast(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-    ui_executor->StopScreencast(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UICommand::kStopScreencast,
+                  responder, params);
 }
 
 void LynxDevToolMediator::ScreencastFrameAck(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-    ui_executor->ScreencastFrameAck(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UICommand::kScreencastFrameAck,
+                  responder, params);
 }
 
 void LynxDevToolMediator::PageEnable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-    ui_executor->PageEnable(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UICommand::kPageEnable,
+                  responder, params);
 }
 
 void LynxDevToolMediator::PageCanEmulate(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-    ui_executor->PageCanEmulate(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UICommand::kPageCanEmulate,
+                  responder, params);
 }
 
 void LynxDevToolMediator::PageCanScreencast(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-    ui_executor->PageCanScreencast(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UICommand::kPageCanScreencast,
+                  responder, params);
 }
 
 void LynxDevToolMediator::PageGetResourceContent(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnTASMThread([element_executor = element_executor_, responder, params] {
-    element_executor->PageGetResourceContent(responder, params);
-  });
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmCommand::kPageGetResourceContent, responder, params);
 }
 
 void LynxDevToolMediator::PageGetResourceTree(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-    ui_executor->PageGetResourceTree(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_,
+                  UICommand::kPageGetResourceTree, responder, params);
 }
 
 void LynxDevToolMediator::PageReload(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-    ui_executor->PageReload(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UICommand::kPageReload,
+                  responder, params);
 }
 
 void LynxDevToolMediator::PageNavigate(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-    ui_executor->PageNavigate(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UICommand::kPageNavigate,
+                  responder, params);
 }
 
 void LynxDevToolMediator::GetScreenshot(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = ui_executor_;
-  if (!executor || !RunOnUIThread([executor, responder, params] {
-        executor->GetScreenshot(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Lynx target is unavailable");
-  }
+  ScheduleCommandOrReply(ui_task_runner_, executor, UICommand::kGetScreenshot,
+                         responder, params, CDPErrorCode::ServerError,
+                         "Lynx target is unavailable",
+                         /*require_executor=*/true);
 }
 
 #if ENABLE_CLAY_INSPECTOR
@@ -1050,184 +1205,116 @@ void LynxDevToolMediator::QueryCompositing(
 
 void LynxDevToolMediator::UITree_Enable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-        ui_executor->UITree_Enable(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "UITree target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, ui_executor_, UICommand::kUITree_Enable, responder,
+      params, CDPErrorCode::ServerError, "UITree target is unavailable");
 }
 
 void LynxDevToolMediator::UITree_Disable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-        ui_executor->UITree_Disable(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "UITree target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, ui_executor_, UICommand::kUITree_Disable, responder,
+      params, CDPErrorCode::ServerError, "UITree target is unavailable");
 }
 
 void LynxDevToolMediator::GetLynxUITree(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-        ui_executor->GetLynxUITree(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "UITree target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, ui_executor_, UICommand::kGetLynxUITree, responder,
+      params, CDPErrorCode::ServerError, "UITree target is unavailable");
 }
 
 void LynxDevToolMediator::GetUIInfoForNode(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-        ui_executor->GetUIInfoForNode(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "UITree target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, ui_executor_, UICommand::kGetUIInfoForNode, responder,
+      params, CDPErrorCode::ServerError, "UITree target is unavailable");
 }
 
 void LynxDevToolMediator::SetUIStyle(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnUIThread([ui_executor = ui_executor_, responder, params] {
-        ui_executor->SetUIStyle(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
+  ScheduleCommandOrReply(ui_task_runner_, ui_executor_, UICommand::kSetUIStyle,
+                         responder, params, CDPErrorCode::ServerError,
                          "UITree target is unavailable");
-  }
 }
 
 void LynxDevToolMediator::GlobalPropsEnable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnTASMThread([executor = element_executor_, responder, params] {
-        executor->GlobalPropsEnable(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
+  ScheduleCommandOrReply(tasm_task_runner_, element_executor_,
+                         TasmCommand::kGlobalPropsEnable, responder, params,
+                         CDPErrorCode::ServerError,
                          "GlobalProps target is unavailable");
-  }
 }
 
 void LynxDevToolMediator::GlobalPropsDisable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnTASMThread([executor = element_executor_, responder, params] {
-        executor->GlobalPropsDisable(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
+  ScheduleCommandOrReply(tasm_task_runner_, element_executor_,
+                         TasmCommand::kGlobalPropsDisable, responder, params,
+                         CDPErrorCode::ServerError,
                          "GlobalProps target is unavailable");
-  }
 }
 
 void LynxDevToolMediator::GlobalPropsGet(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnTASMThread([executor = element_executor_, responder, params] {
-        executor->GlobalPropsGet(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
+  ScheduleCommandOrReply(tasm_task_runner_, element_executor_,
+                         TasmCommand::kGlobalPropsGet, responder, params,
+                         CDPErrorCode::ServerError,
                          "GlobalProps target is unavailable");
-  }
 }
 
 void LynxDevToolMediator::GlobalPropsReplace(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnTASMThread([executor = element_executor_, responder, params] {
-        executor->GlobalPropsReplace(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
+  ScheduleCommandOrReply(tasm_task_runner_, element_executor_,
+                         TasmCommand::kGlobalPropsReplace, responder, params,
+                         CDPErrorCode::ServerError,
                          "GlobalProps target is unavailable");
-  }
 }
 
 void LynxDevToolMediator::GlobalPropsChanged() {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_, [executor = element_executor_] {
-      executor->GlobalPropsChanged();
-    });
-  }
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmNotification::kGlobalPropsChanged);
 }
 
 void LynxDevToolMediator::WhiteBoardEnable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [executor = element_executor_, responder, params] {
-                      executor->WhiteBoardEnable(responder, params);
-                    });
-  } else if (js_task_runner_) {
-    RunOnJSThread([js_debugger = js_debugger_, responder, params] {
-      js_debugger->WhiteBoardEnable(responder, params);
-    });
-  }
+  ScheduleWhiteBoardCommand(
+      tasm_task_runner_, element_executor_, js_task_runner_, js_debugger_,
+      WhiteBoardCommand::kWhiteBoardEnable, responder, params);
 }
 
 void LynxDevToolMediator::WhiteBoardDisable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [executor = element_executor_, responder, params] {
-                      executor->WhiteBoardDisable(responder, params);
-                    });
-  } else if (js_task_runner_) {
-    RunOnJSThread([js_debugger = js_debugger_, responder, params] {
-      js_debugger->WhiteBoardDisable(responder, params);
-    });
-  }
+  ScheduleWhiteBoardCommand(
+      tasm_task_runner_, element_executor_, js_task_runner_, js_debugger_,
+      WhiteBoardCommand::kWhiteBoardDisable, responder, params);
 }
 
 void LynxDevToolMediator::WhiteBoardSetSharedData(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [executor = element_executor_, responder, params] {
-                      executor->WhiteBoardSetSharedData(responder, params);
-                    });
-  } else if (js_task_runner_) {
-    RunOnJSThread([js_debugger = js_debugger_, responder, params] {
-      js_debugger->WhiteBoardSetSharedData(responder, params);
-    });
-  }
+  ScheduleWhiteBoardCommand(
+      tasm_task_runner_, element_executor_, js_task_runner_, js_debugger_,
+      WhiteBoardCommand::kWhiteBoardSetSharedData, responder, params);
 }
 
 void LynxDevToolMediator::WhiteBoardGetSharedData(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [executor = element_executor_, responder, params] {
-                      executor->WhiteBoardGetSharedData(responder, params);
-                    });
-  } else if (js_task_runner_) {
-    RunOnJSThread([js_debugger = js_debugger_, responder, params] {
-      js_debugger->WhiteBoardGetSharedData(responder, params);
-    });
-  }
+  ScheduleWhiteBoardCommand(
+      tasm_task_runner_, element_executor_, js_task_runner_, js_debugger_,
+      WhiteBoardCommand::kWhiteBoardGetSharedData, responder, params);
 }
 
 void LynxDevToolMediator::WhiteBoardRemoveSharedData(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [executor = element_executor_, responder, params] {
-                      executor->WhiteBoardRemoveSharedData(responder, params);
-                    });
-  } else if (js_task_runner_) {
-    RunOnJSThread([js_debugger = js_debugger_, responder, params] {
-      js_debugger->WhiteBoardRemoveSharedData(responder, params);
-    });
-  }
+  ScheduleWhiteBoardCommand(
+      tasm_task_runner_, element_executor_, js_task_runner_, js_debugger_,
+      WhiteBoardCommand::kWhiteBoardRemoveSharedData, responder, params);
 }
 
 void LynxDevToolMediator::WhiteBoardClear(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [executor = element_executor_, responder, params] {
-                      executor->WhiteBoardClear(responder, params);
-                    });
-  } else if (js_task_runner_) {
-    RunOnJSThread([js_debugger = js_debugger_, responder, params] {
-      js_debugger->WhiteBoardClear(responder, params);
-    });
-  }
+  ScheduleWhiteBoardCommand(
+      tasm_task_runner_, element_executor_, js_task_runner_, js_debugger_,
+      WhiteBoardCommand::kWhiteBoardClear, responder, params);
 }
 
 void LynxDevToolMediator::SendCDPEvent(const Json::Value& msg) {
@@ -1269,123 +1356,99 @@ void LynxDevToolMediator::RemoveCDPEventListener(const std::string& name) {
 
 void LynxDevToolMediator::EmulateTouchFromMouseEvent(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([responder, params, executor = ui_executor_] {
-    executor->EmulateTouchFromMouseEvent(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_,
+                  UICommand::kEmulateTouchFromMouseEvent, responder, params);
 }
 
 void LynxDevToolMediator::DispatchMouseEvent(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([responder, params, executor = ui_executor_] {
-    executor->DispatchMouseEvent(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UICommand::kDispatchMouseEvent,
+                  responder, params);
 }
 
 void LynxDevToolMediator::DispatchTouchEvent(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!ui_executor_ ||
-      !RunOnUIThread([responder, params, executor = ui_executor_] {
-        executor->DispatchTouchEvent(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Input UI target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, ui_executor_, UICommand::kDispatchTouchEvent, responder,
+      params, CDPErrorCode::ServerError, "Input UI target is unavailable",
+      /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::InsertText(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([responder, params, executor = ui_executor_] {
-    executor->InsertText(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UICommand::kInsertText,
+                  responder, params);
 }
 
 void LynxDevToolMediator::DispatchKeyEvent(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([responder, params, executor = ui_executor_] {
-    executor->DispatchKeyEvent(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_, UICommand::kDispatchKeyEvent,
+                  responder, params);
 }
 
 void LynxDevToolMediator::SynthesizeTapGesture(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([responder, params, executor = ui_executor_] {
-    executor->SynthesizeTapGesture(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_,
+                  UICommand::kSynthesizeTapGesture, responder, params);
 }
 
 void LynxDevToolMediator::SynthesizePinchGesture(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([responder, params, executor = ui_executor_] {
-    executor->SynthesizePinchGesture(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_,
+                  UICommand::kSynthesizePinchGesture, responder, params);
 }
 
 void LynxDevToolMediator::SynthesizeScrollGesture(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([responder, params, executor = ui_executor_] {
-    executor->SynthesizeScrollGesture(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_,
+                  UICommand::kSynthesizeScrollGesture, responder, params);
 }
 
 void LynxDevToolMediator::PerformanceEnable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnUIThread([responder, params, executor = ui_executor_] {
-        executor->PerformanceEnable(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Performance target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, ui_executor_, UICommand::kPerformanceEnable, responder,
+      params, CDPErrorCode::ServerError, "Performance target is unavailable");
 }
 
 void LynxDevToolMediator::PerformanceDisable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnUIThread([responder, params, executor = ui_executor_] {
-        executor->PerformanceDisable(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Performance target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, ui_executor_, UICommand::kPerformanceDisable, responder,
+      params, CDPErrorCode::ServerError, "Performance target is unavailable");
 }
 
 void LynxDevToolMediator::getAllTimingInfo(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnUIThread([responder, params, executor = ui_executor_] {
-        executor->getAllTimingInfo(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Performance target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, ui_executor_, UICommand::kgetAllTimingInfo, responder,
+      params, CDPErrorCode::ServerError, "Performance target is unavailable");
 }
 
 void LynxDevToolMediator::getAllPerformanceEntries(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  if (!RunOnUIThread([responder, params, executor = ui_executor_] {
-        executor->getAllPerformanceEntries(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
+  ScheduleCommandOrReply(ui_task_runner_, ui_executor_,
+                         UICommand::kgetAllPerformanceEntries, responder,
+                         params, CDPErrorCode::ServerError,
                          "Performance target is unavailable");
-  }
 }
 
 void LynxDevToolMediator::LogEnable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnDevToolThread([responder, params, executor = devtool_executor_] {
-    executor->LogEnable(responder, params);
-  });
+  ScheduleCommand(default_task_runner_, devtool_executor_,
+                  DevToolCommand::kLogEnable, responder, params);
 }
 
 void LynxDevToolMediator::LogDisable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnDevToolThread([responder, params, executor = devtool_executor_] {
-    executor->LogDisable(responder, params);
-  });
+  ScheduleCommand(default_task_runner_, devtool_executor_,
+                  DevToolCommand::kLogDisable, responder, params);
 }
 
 void LynxDevToolMediator::LogClear(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnDevToolThread([responder, params, executor = devtool_executor_] {
-    executor->LogClear(responder, params);
-  });
+  ScheduleCommand(default_task_runner_, devtool_executor_,
+                  DevToolCommand::kLogClear, responder, params);
 }
 
 void LynxDevToolMediator::SendLogEntryAddedEvent(
@@ -1437,37 +1500,33 @@ void LynxDevToolMediator::NativeModuleGetRecords(
 // Network protocol
 void LynxDevToolMediator::NetworkEnable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnDevToolThread([responder, params, executor = devtool_executor_] {
-    executor->NetworkEnable(responder, params);
-  });
+  ScheduleCommand(default_task_runner_, devtool_executor_,
+                  DevToolCommand::kNetworkEnable, responder, params);
 }
 
 void LynxDevToolMediator::NetworkDisable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnDevToolThread([responder, params, executor = devtool_executor_] {
-    executor->NetworkDisable(responder, params);
-  });
+  ScheduleCommand(default_task_runner_, devtool_executor_,
+                  DevToolCommand::kNetworkDisable, responder, params);
 }
 
 void LynxDevToolMediator::NetworkGetResponseBody(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnDevToolThread([responder, params, executor = devtool_executor_] {
-    executor->NetworkGetResponseBody(responder, params);
-  });
+  ScheduleCommand(default_task_runner_, devtool_executor_,
+                  DevToolCommand::kNetworkGetResponseBody, responder, params);
 }
 
 void LynxDevToolMediator::NetworkGetRequestPostData(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnDevToolThread([responder, params, executor = devtool_executor_] {
-    executor->NetworkGetRequestPostData(responder, params);
-  });
+  ScheduleCommand(default_task_runner_, devtool_executor_,
+                  DevToolCommand::kNetworkGetRequestPostData, responder,
+                  params);
 }
 
 void LynxDevToolMediator::LayerTreeEnable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnTASMThread([responder, params, executor = element_executor_] {
-    executor->LayerTreeEnable(responder, params);
-  });
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmCommand::kLayerTreeEnable, responder, params);
 }
 
 void LynxDevToolMediator::LayerTreeDisable(
@@ -1475,78 +1534,63 @@ void LynxDevToolMediator::LayerTreeDisable(
 #if ENABLE_CLAY_INSPECTOR
   EndCompositingInspection();
 #endif
-  RunOnTASMThread([responder, params, executor = element_executor_] {
-    executor->LayerTreeDisable(responder, params);
-  });
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmCommand::kLayerTreeDisable, responder, params);
 }
 
 // Always post Animation commands, even on TASM, so they run after animation
 // lifecycle notifications already posted by worker threads.
 void LynxDevToolMediator::AnimationEnable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnTASMThread(
-      [responder, params, executor = element_executor_] {
-        executor->AnimationEnable(responder, params);
-      },
-      false);
+  ScheduleCommandWithMode(tasm_task_runner_, /*run_now=*/false,
+                          element_executor_, TasmCommand::kAnimationEnable,
+                          responder, params);
 }
 
 void LynxDevToolMediator::AnimationDisable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnTASMThread(
-      [responder, params, executor = element_executor_] {
-        executor->AnimationDisable(responder, params);
-      },
-      false);
+  ScheduleCommandWithMode(tasm_task_runner_, /*run_now=*/false,
+                          element_executor_, TasmCommand::kAnimationDisable,
+                          responder, params);
 }
 
 void LynxDevToolMediator::AnimationGetCurrentTime(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnTASMThread(
-      [responder, params, executor = element_executor_] {
-        executor->AnimationGetCurrentTime(responder, params);
-      },
-      false);
+  ScheduleCommandWithMode(
+      tasm_task_runner_, /*run_now=*/false, element_executor_,
+      TasmCommand::kAnimationGetCurrentTime, responder, params);
 }
 
 void LynxDevToolMediator::AnimationSeekAnimations(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnTASMThread(
-      [responder, params, executor = element_executor_] {
-        executor->AnimationSeekAnimations(responder, params);
-      },
-      false);
+  ScheduleCommandWithMode(
+      tasm_task_runner_, /*run_now=*/false, element_executor_,
+      TasmCommand::kAnimationSeekAnimations, responder, params);
 }
 
 void LynxDevToolMediator::AnimationSetPaused(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnTASMThread(
-      [responder, params, executor = element_executor_] {
-        executor->AnimationSetPaused(responder, params);
-      },
-      false);
+  ScheduleCommandWithMode(tasm_task_runner_, /*run_now=*/false,
+                          element_executor_, TasmCommand::kAnimationSetPaused,
+                          responder, params);
 }
 
 void LynxDevToolMediator::AnimationReleaseAnimations(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnTASMThread(
-      [responder, params, executor = element_executor_] {
-        executor->AnimationReleaseAnimations(responder, params);
-      },
-      false);
+  ScheduleCommandWithMode(
+      tasm_task_runner_, /*run_now=*/false, element_executor_,
+      TasmCommand::kAnimationReleaseAnimations, responder, params);
 }
 
 void LynxDevToolMediator::SendLayerTreeDidChangeEvent() {
-  RunOnTASMThread([executor = element_executor_] {
-    executor->SendLayerTreeDidChangeEvent();
-  });
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmNotification::kSendLayerTreeDidChangeEvent);
 }
 
 void LynxDevToolMediator::CompositingReasons(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnTASMThread([responder, params, executor = element_executor_] {
-    executor->CompositingReasons(responder, params);
-  });
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmCommand::kCompositingReasons, responder, params);
 }
 
 void LynxDevToolMediator::GetBoxModel(
@@ -1616,8 +1660,8 @@ void LynxDevToolMediator::GetLayoutTree(
 }
 
 void LynxDevToolMediator::SendLayoutTree() {
-  RunOnTASMThread(
-      [executor = element_executor_] { executor->SendLayoutTree(); });
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmNotification::kSendLayoutTree);
 }
 
 void LynxDevToolMediator::FlushLayoutTreeForReplayEnd(
@@ -1644,132 +1688,109 @@ void LynxDevToolMediator::FlushLayoutTreeForReplayEnd(
 void LynxDevToolMediator::LynxGetProperties(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->LynxGetProperties(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Lynx target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      tasm_task_runner_, executor, TasmCommand::kLynxGetProperties, responder,
+      params, CDPErrorCode::ServerError, "Lynx target is unavailable",
+      /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::LynxGetData(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->LynxGetData(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Lynx target is unavailable");
-  }
+  ScheduleCommandOrReply(tasm_task_runner_, executor, TasmCommand::kLynxGetData,
+                         responder, params, CDPErrorCode::ServerError,
+                         "Lynx target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::LynxGetComponentId(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = element_executor_;
-  if (!executor || !RunOnTASMThread([executor, responder, params] {
-        executor->LynxGetComponentId(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Lynx target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      tasm_task_runner_, executor, TasmCommand::kLynxGetComponentId, responder,
+      params, CDPErrorCode::ServerError, "Lynx target is unavailable",
+      /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::LynxSetTraceMode(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = devtool_executor_;
-  if (!executor || !RunOnDevToolThread([executor, responder, params] {
-        executor->LynxSetTraceMode(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Lynx target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      default_task_runner_, executor, DevToolCommand::kLynxSetTraceMode,
+      responder, params, CDPErrorCode::ServerError,
+      "Lynx target is unavailable", /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::LynxSetLogLevel(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = ui_executor_;
-  if (!executor || !RunOnUIThread([executor, responder, params] {
-        executor->LynxSetLogLevel(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Lynx target is unavailable");
-  }
+  ScheduleCommandOrReply(ui_task_runner_, executor, UICommand::kLynxSetLogLevel,
+                         responder, params, CDPErrorCode::ServerError,
+                         "Lynx target is unavailable",
+                         /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::LynxGetRectToWindow(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = ui_executor_;
-  if (!executor || !RunOnUIThread([executor, responder, params] {
-        executor->LynxGetRectToWindow(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Lynx target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, executor, UICommand::kLynxGetRectToWindow, responder,
+      params, CDPErrorCode::ServerError, "Lynx target is unavailable",
+      /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::LynxGetVersion(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = devtool_executor_;
-  if (!executor || !RunOnDevToolThread([executor, responder, params] {
-        executor->LynxGetVersion(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Lynx target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      default_task_runner_, executor, DevToolCommand::kLynxGetVersion,
+      responder, params, CDPErrorCode::ServerError,
+      "Lynx target is unavailable", /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::LynxTransferData(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = ui_executor_;
-  if (!executor || !RunOnUIThread([executor, responder, params] {
-        executor->LynxTransferData(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Lynx target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, executor, UICommand::kLynxTransferData, responder,
+      params, CDPErrorCode::ServerError, "Lynx target is unavailable",
+      /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::LynxGetViewLocationOnScreen(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = ui_executor_;
-  if (!executor || !RunOnUIThread([executor, responder, params] {
-        executor->LynxGetViewLocationOnScreen(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Lynx target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, executor, UICommand::kLynxGetViewLocationOnScreen,
+      responder, params, CDPErrorCode::ServerError,
+      "Lynx target is unavailable", /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::LynxSendEventToVM(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   auto executor = ui_executor_;
-  if (!executor || !RunOnUIThread([executor, responder, params] {
-        executor->LynxSendEventToVM(responder, params);
-      })) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Lynx target is unavailable");
-  }
+  ScheduleCommandOrReply(
+      ui_task_runner_, executor, UICommand::kLynxSendEventToVM, responder,
+      params, CDPErrorCode::ServerError, "Lynx target is unavailable",
+      /*require_executor=*/true);
 }
 
 void LynxDevToolMediator::TemplateGetTemplateData(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([responder, params, executor = ui_executor_] {
-    executor->TemplateGetTemplateData(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_,
+                  UICommand::kTemplateGetTemplateData, responder, params);
 }
 
 void LynxDevToolMediator::TemplateGetTemplateJsInfo(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnUIThread([responder, params, executor = ui_executor_] {
-    executor->TemplateGetTemplateJsInfo(responder, params);
-  });
+  ScheduleCommand(ui_task_runner_, ui_executor_,
+                  UICommand::kTemplateGetTemplateJsInfo, responder, params);
 }
 
 void LynxDevToolMediator::TemplateGetTemplateApiInfo(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
-  RunOnTASMThread([responder, params, executor = element_executor_] {
-    executor->TemplateGetTemplateApiInfo(responder, params);
-  });
+  ScheduleCommand(tasm_task_runner_, element_executor_,
+                  TasmCommand::kTemplateGetTemplateApiInfo, responder, params);
 }
 
 void LynxDevToolMediator::InitWhiteBoardInspector(
