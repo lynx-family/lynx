@@ -888,6 +888,12 @@ TextRange EditableView::FindNextOrPrevCharacterSelection(bool is_forward) {
     return current_selection;
   }
 
+  // A key can follow an IME commit before the next frame. TTText maps
+  // UTF-16 offsets using the last laid-out paragraph, which may still hold
+  // the old text or placeholder.
+  if (!paragraph_ || NeedsLayout()) {
+    Layout();
+  }
   const size_t character_position = is_forward ? position - 1 : position;
   const auto grapheme = static_cast<txt::ParagraphTTText*>(paragraph_.get())
                             ->GetGraphemeBoundary(character_position);

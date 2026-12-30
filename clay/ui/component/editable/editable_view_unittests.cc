@@ -201,6 +201,29 @@ TEST_F_UI(EditableViewTest, InputSelectionUsesUtf16Offsets) {
             "B");
 }
 
+TEST_F_UI(EditableViewTest, CharacterBoundaryUsesLatestEditBeforeLayout) {
+  auto* input = new InputView(1, page_.get());
+  page_->AddChild(input);
+  input->SetBound(0, 0, 200, 80);
+  input->SetContent("abcd");
+  Layout();
+
+  // Replace two ASCII characters with one UTF-16 surrogate pair. The old
+  // paragraph has the same length but a different grapheme boundary.
+  input->SetContent(
+      "a\xF0\x9F\x9A\x80"
+      "d");
+  InvokeUIMethod(
+      input, "setSelectionRange",
+      {{"selectionStart", clay::Value(3)}, {"selectionEnd", clay::Value(3)}},
+      [](LynxUIMethodResult code, const clay::Value&) {
+        EXPECT_EQ(code, LynxUIMethodResult::kSuccess);
+      });
+  const auto range = input->FindNextOrPrevCharacterSelection(true);
+  EXPECT_EQ(range.start(), 1u);
+  EXPECT_EQ(range.end(), 3u);
+}
+
 TEST_F_UI(EditableViewTest, InputNGGetValueReturnsTextAndEditingState) {
   auto* input = new InputNGView(1, page_.get());
   page_->AddChild(input);
