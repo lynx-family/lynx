@@ -16,6 +16,12 @@ async function makeServer(t, state = {}) {
   const requests = [];
   let uploads = 0;
   const server = http.createServer(async (req, res) => {
+    if (req.method === 'GET') {
+      requests.push({ request: req });
+      res.writeHead(state.readStatus || 200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(state.record || {}));
+      return;
+    }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     let bytes = Buffer.concat(chunks);
@@ -59,6 +65,7 @@ async function makeServer(t, state = {}) {
       enforced: skip,
       fail_open: false,
       policy_mode: 'ENFORCE',
+      non_intersecting_record_id: state.recordId,
       reason_code: skip ? 'MOCK_NO_INTERSECTION' : 'MOCK_CHANGED_FILES',
     };
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -121,6 +128,51 @@ async function fixture(t, { inputs = {}, env = {}, state = {}, collectorOverride
     failNextOidc: () => { failOidc = true; },
   };
 }
+
+test('enforced skip exposes verified historical run metadata for artifact reuse', async t => {
+  const recordId = '12345678-1234-1234-1234-123456789012';
+  const revision = 'b'.repeat(40);
+  const state = {
+    decision: 'SKIP',
+    recordId,
+    record: {
+      id: recordId, status: 'READY', complete: true, repository: 'acme/repo',
+      run_id: '88', job_key: 'build:linux', revision, config_revision: '',
+      github: { repository_id: '10', run_id: '88', run_attempt: '2', revision, checkout_sha: revision },
+    },
+  };
+  const f = await fixture(t, {
+    state,
+    env: { GITHUB_REPOSITORY_ID: '10' },
+    inputs: { 'reuse-artifact': 'true' },
+  });
+  const checked = await f.run(f.inputs);
+  state.record.config_revision = checked['config-revision'];
+  const skipped = await f.run(f.inputs);
+  assert.equal(skipped['should-run'], 'false');
+  assert.equal(skipped['decision'], 'SKIP');
+  assert.equal(skipped['enforced'], 'true');
+  assert.equal(skipped['matched-run-id'], '88');
+  assert.equal(skipped['matched-run-attempt'], '2');
+  assert.equal(skipped['matched-checkout-sha'], revision);
+  assert.equal(skipped['context-path'], '');
+  assert.equal(f.requests.at(-1).request.url, '/api/v1/projects/project/access-records/' + recordId);
+
+  state.readStatus = 404;
+  const missingRecord = await f.run(f.inputs);
+  assert.equal(missingRecord['should-run'], 'true');
+  assert.equal(missingRecord['decision'], 'RUN');
+  assert.equal(missingRecord['fail-open'], 'true');
+  assert.equal(missingRecord['reason-code'], 'MATCHED_RUN_UNAVAILABLE');
+  assert.equal(missingRecord['matched-run-id'], '');
+  assert.ok(missingRecord['context-path']);
+
+  state.readStatus = 200;
+  const noReuse = await f.run({ ...f.inputs, 'reuse-artifact': 'false' });
+  assert.equal(noReuse['should-run'], 'false');
+  assert.equal(noReuse['matched-run-id'], '');
+  assert.equal(noReuse['context-path'], '');
+});
 
 test('default check, local snapshot and collect inherit v3 context without implicit snapshot or OIDC', async t => {
   const f = await fixture(t);

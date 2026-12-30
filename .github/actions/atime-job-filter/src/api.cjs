@@ -24,7 +24,7 @@ function defaultCAs() {
   return certificates;
 }
 
-function requestJSON({ url, method = 'POST', headers, body, timeoutMs, caFile }) {
+function requestJSON({ url, method = 'POST', headers, body, timeoutMs, caFile, maxResponseBody = MAX_RESPONSE_BODY }) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let timer;
@@ -76,7 +76,7 @@ function requestJSON({ url, method = 'POST', headers, body, timeoutMs, caFile })
         res.on('data', chunk => {
           if (settled) return;
           size += chunk.length;
-          if (size > MAX_RESPONSE_BODY) {
+          if (size > maxResponseBody) {
             fail('INVALID_RESPONSE');
             return;
           }
@@ -136,4 +136,21 @@ async function createAccessRecord({ server, project, token, payload, idempotency
   });
 }
 
-module.exports = { createEvaluation, createAccessRecord, MAX_RESPONSE_BODY };
+async function getAccessRecord({ server, project, token, recordId, timeoutMs, caFile }) {
+  if (typeof recordId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(recordId)) {
+    throw new ActionError('INVALID_RESPONSE');
+  }
+  const url = projectURL(server, project, 'access-records');
+  url.pathname += '/' + recordId;
+  return requestJSON({
+    url,
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    timeoutMs,
+    caFile,
+  });
+}
+
+module.exports = {
+  createEvaluation, createAccessRecord, getAccessRecord, MAX_RESPONSE_BODY,
+};

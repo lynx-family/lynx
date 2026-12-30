@@ -33,7 +33,16 @@ inputs:
     default: 'false'
   timeout-ms:
     description: Total HTTP request and response timeout, between 100 and 30000 milliseconds; defaults to 5000.
+  reuse-artifact:
+    description: Expose verified historical run metadata on an enforced SKIP so downstream jobs can download its artifacts.
+    default: 'false'
 outputs:
+  matched-run-id:
+    description: Verified historical workflow run ID when an enforced SKIP is applied with reuse-artifact; empty otherwise.
+  matched-run-attempt:
+    description: Verified historical workflow run attempt when an enforced SKIP is applied with reuse-artifact; empty otherwise.
+  matched-checkout-sha:
+    description: Verified historical checkout SHA when an enforced SKIP is applied with reuse-artifact; empty otherwise.
   should-run:
     description: 'String true unless the caller enabled enforcement and a valid enforced SKIP was received.'
   decision:

@@ -49,6 +49,19 @@ function errorCode(error, fallback) {
     ? error.code : fallback;
 }
 
+function matchedHistoricalRun(record, recordId, identity, env) {
+  const gh = record?.github;
+  if (!record || record.id !== recordId || record.repository !== identity.repository ||
+      record.job_key !== identity.job_key || record.config_revision !== identity.config_revision ||
+      record.status !== 'READY' || record.complete !== true) return null;
+  if (env.GITHUB_REPOSITORY_ID && gh?.repository_id !== env.GITHUB_REPOSITORY_ID) return null;
+  if (typeof gh?.run_id !== 'string' || !/^[1-9]\d*$/.test(gh.run_id) || gh.run_id !== record.run_id) return null;
+  if (typeof gh?.run_attempt !== 'string' || !/^[1-9]\d*$/.test(gh.run_attempt)) return null;
+  if (typeof gh?.checkout_sha !== 'string' || !/^[a-f0-9]{40}$/.test(gh.checkout_sha) ||
+      gh.checkout_sha !== record.revision || gh.revision !== record.revision) return null;
+  return { runId: gh.run_id, runAttempt: gh.run_attempt, checkoutSha: gh.checkout_sha };
+}
+
 function boolInput(value, fallback) {
   const resolved = value || fallback;
   if (!['true', 'false'].includes(resolved)) throw new ActionError('INVALID_INPUT');
@@ -76,6 +89,7 @@ async function runAction({
     'should-run': 'true', decision: 'RUN', 'would-be-decision': 'RUN',
     enforced: 'false', 'fail-open': 'true', 'reason-code': 'CHECK_FAILED',
     'evaluation-id': '', 'config-revision': '', 'context-path': '',
+    'matched-run-id': '', 'matched-run-attempt': '', 'matched-checkout-sha': '',
     uploaded: 'false', complete: 'false', 'files-accessed': '0', 'record-id': '',
   };
   const set = values => {
@@ -301,6 +315,7 @@ async function runAction({
       });
     } else {
       const enforce = boolInput(core.getInput('enforce'), 'false');
+      const reuseArtifact = boolInput(core.getInput('reuse-artifact'), 'false');
       const reset = boolInput(core.getInput('reset-atime'), 'true');
       stage = 'OIDC_UNAVAILABLE';
       const token = await getToken(core, audience);
@@ -317,17 +332,41 @@ async function runAction({
       } catch (error) {
         evaluationError = errorCode(error, 'REQUEST_FAILED');
       }
-      const skip = enforce === 'true' && evaluation?.decision === 'SKIP';
+      let skip = enforce === 'true' && evaluation?.decision === 'SKIP';
+      let fallbackReason = '';
+      if (skip && reuseArtifact === 'true') {
+        const recordId = evaluation.non_intersecting_record_id;
+        let matchedRun = null;
+        if (typeof recordId === 'string' && recordId) {
+          try {
+            const record = await api.getAccessRecord({
+              server, project, token, recordId, timeoutMs: Math.min(timeout, 3000), caFile,
+            });
+            matchedRun = matchedHistoricalRun(record, recordId, identity, env);
+          } catch {}
+        }
+        if (!matchedRun) {
+          skip = false;
+          fallbackReason = 'MATCHED_RUN_UNAVAILABLE';
+        } else {
+          set({
+            'matched-run-id': matchedRun.runId,
+            'matched-run-attempt': matchedRun.runAttempt,
+            'matched-checkout-sha': matchedRun.checkoutSha,
+          });
+        }
+        if (fallbackReason) core.info(`Atime check: ${fallbackReason}; running normally.`);
+      }
       const decision = {
         'should-run': String(!skip),
         decision: skip ? 'SKIP' : 'RUN',
         'would-be-decision': evaluation ? evaluation.would_be_decision : 'RUN',
         enforced: String(skip),
-        'fail-open': evaluation ? String(evaluation.fail_open) : 'true',
+        'fail-open': evaluation ? String(evaluation.fail_open || Boolean(fallbackReason)) : 'true',
         'evaluation-id': evaluation ? evaluation.id : '',
-        'reason-code': evaluation && evaluation.decision === 'SKIP' && !skip
+        'reason-code': fallbackReason || (evaluation && evaluation.decision === 'SKIP' && !skip
           ? 'LOCAL_ENFORCEMENT_DISABLED'
-          : (evaluation ? evaluation.reason_code : evaluationError),
+          : (evaluation ? evaluation.reason_code : evaluationError)),
       };
       set(decision);
       if (evaluation && !evaluation.fail_open) {
