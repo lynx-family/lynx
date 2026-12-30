@@ -1423,5 +1423,23 @@ TEST_F(DevToolMediatorTest, GlobalPropsChangedUpdatesTimestampCase) {
   EXPECT_EQ(res["params"]["changes"][0]["operation"], "replace");
 }
 
+TEST_F(DevToolMediatorTest, AnimationEnableQueuesOnTasmThread) {
+  auto enabled_on_return = std::make_shared<std::promise<bool>>();
+  auto result = enabled_on_return->get_future();
+  auto responder = std::make_shared<devtool::CDPResponder>(message_sender_, 1);
+  devtool_mediator_->tasm_task_runner_->PostTask(
+      [mediator = devtool_mediator_, responder, enabled_on_return] {
+        mediator->AnimationEnable(responder, Json::Value());
+        enabled_on_return->set_value(
+            mediator->element_executor_->IsAnimationEnabled());
+      });
+
+  ASSERT_EQ(result.wait_for(std::chrono::seconds(5)),
+            std::future_status::ready);
+  EXPECT_FALSE(result.get());
+  FlushTasmTasks();
+  EXPECT_TRUE(devtool_mediator_->element_executor_->IsAnimationEnabled());
+}
+
 }  // namespace testing
 }  // namespace lynx
