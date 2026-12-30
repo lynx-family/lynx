@@ -2411,3 +2411,297 @@ jobs:
         with:
           phase: collect
           context-path: ${{ steps.atime_snapshot.outputs.context-path }}
+
+  atime-reuse-test-build:
+    timeout-minutes: 10
+    runs-on: lynx-ubuntu-22.04-large
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      reuse-run-id: ${{ steps.atime_check.outputs.matched-run-id }}
+    steps:
+      - name: Download Source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: atime-reuse-test-build
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'true'
+          reuse-artifact: 'true'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
+      - name: Build test artifact
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
+        run: |
+          set -e
+          mkdir -p "$RUNNER_TEMP/atime-reuse-test-build"
+          cat README.md > /dev/null
+          printf 'run=%s attempt=%s sha=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$RUNNER_TEMP/atime-reuse-test-build/artifact.txt"
+          cat "$RUNNER_TEMP/atime-reuse-test-build/artifact.txt"
+      - name: Upload test artifact
+        id: upload
+        if: steps.atime_check.outputs.should-run != 'false'
+        uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
+        with:
+          name: atime-reuse-test-artifact
+          path: ${{ runner.temp }}/atime-reuse-test-build/artifact.txt
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.upload.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
+
+  atime-reuse-test-run:
+    timeout-minutes: 10
+    needs: [atime-reuse-test-build]
+    runs-on: lynx-ubuntu-22.04-large
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download Source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: atime-reuse-test-run
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: ${{ needs.atime-reuse-test-build.outputs.reuse-run-id != '' }}
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+      - name: Download test artifact from matched run
+        if: steps.atime_check.outputs.should-run != 'false' && needs.atime-reuse-test-build.outputs.reuse-run-id != ''
+        uses: lynx-infra/download-artifact@a0d406ef37948a4851e4b84af9749d93e1f6d575
+        with:
+          name: atime-reuse-test-artifact
+          path: ${{ runner.temp }}/atime-reuse-test-run
+          run-id: ${{ needs.atime-reuse-test-build.outputs.reuse-run-id }}
+      - name: Download test artifact
+        if: steps.atime_check.outputs.should-run != 'false' && needs.atime-reuse-test-build.outputs.reuse-run-id == ''
+        uses: lynx-infra/download-artifact@a0d406ef37948a4851e4b84af9749d93e1f6d575
+        with:
+          name: atime-reuse-test-artifact
+          path: ${{ runner.temp }}/atime-reuse-test-run
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
+      - name: Verify reused artifact
+        id: verify
+        if: steps.atime_check.outputs.should-run != 'false'
+        run: |
+          set -e
+          cat "$RUNNER_TEMP/atime-reuse-test-run/artifact.txt"
+          cat .github/workflows/ci.yml > /dev/null
+      - name: Atime Collect
+        if: success() && steps.verify.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
+
+  atime-reuse-test-matrix-build:
+    timeout-minutes: 10
+    runs-on: lynx-ubuntu-22.04-large
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    steps:
+      - name: Download Source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: atime-reuse-test-matrix-build
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'true'
+          reuse-artifact: 'true'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+      - name: Prepare artifact reuse marker
+        if: matrix.arch == 'arm64'
+        run: |
+          mkdir -p "$RUNNER_TEMP/atime-reuse-test-matrix-marker"
+          if [ "${{ steps.atime_check.outputs.should-run }}" = "false" ] && [ -n "${{ steps.atime_check.outputs.matched-run-id }}" ]; then
+            printf '%s' "${{ steps.atime_check.outputs.matched-run-id }}" > "$RUNNER_TEMP/atime-reuse-test-matrix-marker/run-id"
+          else
+            printf 'current' > "$RUNNER_TEMP/atime-reuse-test-matrix-marker/run-id"
+          fi
+      - name: Upload artifact reuse marker
+        if: matrix.arch == 'arm64'
+        uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
+        with:
+          name: atime-reuse-test-matrix-reuse
+          path: ${{ runner.temp }}/atime-reuse-test-matrix-marker/run-id
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
+      - name: Build test artifact
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
+        run: |
+          set -e
+          mkdir -p "$RUNNER_TEMP/atime-reuse-test-matrix-build"
+          cat README.md > /dev/null
+          printf 'arch=%s run=%s attempt=%s\n' "${{ matrix.arch }}" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/atime-reuse-test-matrix-build/artifact-${{ matrix.arch }}.txt"
+          cat "$RUNNER_TEMP/atime-reuse-test-matrix-build/artifact-${{ matrix.arch }}.txt"
+      - name: Upload test artifact
+        id: upload
+        if: steps.atime_check.outputs.should-run != 'false'
+        uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
+        with:
+          name: atime-reuse-test-matrix-${{ matrix.arch }}
+          path: ${{ runner.temp }}/atime-reuse-test-matrix-build/artifact-${{ matrix.arch }}.txt
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.upload.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
+
+  atime-reuse-test-matrix-run:
+    timeout-minutes: 10
+    needs: [atime-reuse-test-matrix-build]
+    runs-on: lynx-ubuntu-22.04-large
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download Source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: lynx
+      - name: Download artifact reuse marker
+        uses: lynx-infra/download-artifact@a0d406ef37948a4851e4b84af9749d93e1f6d575
+        with:
+          name: atime-reuse-test-matrix-reuse
+          path: ${{ runner.temp }}/atime-reuse-test-matrix-marker
+      - name: Resolve test run
+        id: reuse
+        run: |
+          run_id=$(cat "$RUNNER_TEMP/atime-reuse-test-matrix-marker/run-id")
+          if [ "$run_id" = "current" ]; then
+            run_id=""
+          fi
+          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: atime-reuse-test-matrix-run
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: ${{ steps.reuse.outputs.run-id != '' }}
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+      - name: Download test artifact from matched run
+        if: steps.atime_check.outputs.should-run != 'false' && steps.reuse.outputs.run-id != ''
+        uses: lynx-infra/download-artifact@a0d406ef37948a4851e4b84af9749d93e1f6d575
+        with:
+          name: atime-reuse-test-matrix-arm64
+          path: ${{ runner.temp }}/atime-reuse-test-matrix-run
+          run-id: ${{ steps.reuse.outputs.run-id }}
+      - name: Download test artifact
+        if: steps.atime_check.outputs.should-run != 'false' && steps.reuse.outputs.run-id == ''
+        uses: lynx-infra/download-artifact@a0d406ef37948a4851e4b84af9749d93e1f6d575
+        with:
+          name: atime-reuse-test-matrix-arm64
+          path: ${{ runner.temp }}/atime-reuse-test-matrix-run
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
+      - name: Verify reused artifact
+        id: verify
+        if: steps.atime_check.outputs.should-run != 'false'
+        run: |
+          set -e
+          cat "$RUNNER_TEMP/atime-reuse-test-matrix-run/artifact-arm64.txt"
+          cat .github/workflows/ci.yml > /dev/null
+      - name: Atime Collect
+        if: success() && steps.verify.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
