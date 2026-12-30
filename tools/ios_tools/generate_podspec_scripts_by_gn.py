@@ -45,12 +45,17 @@ def main():
   parser.add_argument('--target', type=str, required=False, help='The GN name of the podspec target you want to generate automatically')
   parser.add_argument('--is-debug', default=False, action='store_true', help='Whether to set the is_debug flag to true, which will be used by the gn script.')
   parser.add_argument('--enable-trace', default=False, action='store_true', help='Whether to set the enable_trace flag to true, which will be used by the gn script.')
+  parser.add_argument('--enable-host-script', default=False, action='store_true', help='Whether to generate the optional LynxHostScriptRuntime.podspec target.')
   parser.add_argument('--enable-autosync-version', default=False, action='store_true', help='Enable automatic sync of lynx_version from config.h to darwin.gni.')
   args = parser.parse_args()
 
   args.gn_args = f'use_xcode=true enable_testbench_replay=true enable_inspector=true \
               enable_napi_binding=true enable_lepusng_worklet=true \
               enable_recorder=true arm_use_neon=false build_lepus_compile=false'
+  if args.enable_host_script or (
+      args.target and 'lynx_host_script_podspec' in args.target
+  ):
+    args.gn_args += ' enable_ios_host_script=true'
 
   root_path = args.root
   args.target_exclude_patterns = []

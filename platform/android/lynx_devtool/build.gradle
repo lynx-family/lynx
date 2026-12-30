@@ -7,6 +7,8 @@ apply from: '../publish.gradle'
 import org.json.simple.JSONObject
 ext.ABI_FILTERS = ['armeabi-v7a', 'armeabi', 'arm64-v8a', 'x86']
 def js_engine_type = "quickjs"
+def enableAndroidHostScript =
+    rootProject.findProperty('enable_android_host_script')?.toString()?.equalsIgnoreCase('true') ?: false
 
 android {
     publishNonDefault true
@@ -142,6 +144,12 @@ android {
     }
 
     sourceSets {
+        if (enableAndroidHostScript) {
+            androidTest {
+                java.srcDirs += ['../lynx_host_script/src/android_test/lynx_devtool/java/']
+                resources.srcDirs += ['../lynx_host_script/src/android_test/lynx_devtool/resources/']
+            }
+        }
         release {
             jniLibs.srcDirs = ['libs/' + js_engine_type]
         }
@@ -268,6 +276,9 @@ dependencies {
     compileOnly("com.squareup.okhttp3:okhttp:3.10.0")
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:3.10.0")
     androidTestImplementation "androidx.appcompat:appcompat:1.0.0"
+    if (enableAndroidHostScript) {
+        androidTestImplementation project(':LynxHostScript')
+    }
 
     api project(':BaseDevtool')
 }
