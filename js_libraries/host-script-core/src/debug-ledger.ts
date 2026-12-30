@@ -35,6 +35,7 @@ export type HsrDebugFinalOutcome =
 export interface HsrDebugScriptEntry {
   entryId: number;
   op: HsrDebugScriptOp;
+  namespace: string;
   toolId: number;
   prevToolId: number;
   committed: boolean;
@@ -49,6 +50,7 @@ export interface HsrDebugScriptEntry {
 
 export interface HsrDebugInterceptorEntry {
   handlerId: number;
+  namespace: string;
   event: string;
   priority: number;
   orderIndex: number;
@@ -61,6 +63,7 @@ export interface HsrDebugInterceptorEntry {
 
 export interface HsrDebugTraceStep {
   handlerId: number;
+  namespace: string;
   sourceEntryId: number | null;
   priority: number;
   name: string;
@@ -91,6 +94,7 @@ export interface HsrDebugTraceEntry {
 
 export interface TraceHandlerRef {
   id: number;
+  namespace: string;
   sourceEntryId: number | null;
   priority: number;
   name: string;
@@ -109,8 +113,14 @@ export interface TraceDraft {
 
 export interface DebugLedgerDeps {
   domain: HostScriptDomain;
-  getActiveToolId: () => number;
-  getActiveInterceptors: (event?: string) => HsrDebugInterceptorEntry[];
+  getActiveToolId: (
+    preferredToolId?: number,
+    explicitNamespace?: string
+  ) => number;
+  getActiveInterceptors: (
+    event?: string,
+    namespace?: string
+  ) => HsrDebugInterceptorEntry[];
   isTracingEnabled: () => boolean;
 }
 
@@ -233,6 +243,7 @@ export function createDebugLedger(
     if (!draft) return undefined;
     const step: HsrDebugTraceStep = {
       handlerId: entry.id,
+      namespace: entry.namespace,
       sourceEntryId: entry.sourceEntryId,
       priority: entry.priority,
       name: entry.name,
@@ -438,10 +449,12 @@ export function createDebugLedger(
           : 'evaluate';
       const source = str(payload.source) ?? '';
       const compact = source.replace(/\s+/g, ' ').trim();
+      const ns = payload.namespace === 'agent-lynx' ? 'agent-lynx' : 'default';
       const record: StoredScript = {
         entry: {
           entryId: nextScriptId++,
           op,
+          namespace: ns,
           toolId: num(payload.toolId),
           prevToolId: num(payload.prevToolId),
           committed: op === 'evaluate' || op === 'runOnThread',
@@ -482,7 +495,8 @@ export function createDebugLedger(
     inspect(
       kind: string,
       options: Record<string, unknown>,
-      entryIdRaw?: unknown
+      entryIdRaw?: unknown,
+      callerToolId?: number
     ): Record<string, unknown> {
       if (kind === 'scriptSource') {
         const entryId = num(entryIdRaw);
@@ -492,6 +506,7 @@ export function createDebugLedger(
               found: true,
               entryId,
               op: rec.entry.op,
+              namespace: rec.entry.namespace,
               url: rec.entry.url,
               toolId: rec.entry.toolId,
               sourceLength: rec.entry.sourceLength,
@@ -501,10 +516,11 @@ export function createDebugLedger(
       }
 
       if (kind === 'interceptors') {
-        const items = deps.getActiveInterceptors(str(options.event));
+        const ns = str(options.namespace);
+        const items = deps.getActiveInterceptors(str(options.event), ns);
         return {
           domain: deps.domain,
-          activeToolId: deps.getActiveToolId(),
+          activeToolId: deps.getActiveToolId(callerToolId, ns),
           total: items.length,
           items,
         };
@@ -545,7 +561,7 @@ export function createDebugLedger(
         const oldestId = traces.length ? traces[0].traceId : nextTraceId;
         return {
           domain: deps.domain,
-          activeToolId: deps.getActiveToolId(),
+          activeToolId: deps.getActiveToolId(callerToolId),
           tracing: deps.isTracingEnabled(),
           total: traces.length,
           dropped: tracesDropped,
@@ -560,6 +576,7 @@ export function createDebugLedger(
         };
       }
 
+      const ns = str(options.namespace);
       const op = str(options.op);
       const status = str(options.status);
       const limit = Math.min(
@@ -570,12 +587,13 @@ export function createDebugLedger(
         .filter(
           ({ entry: e }) =>
             (op === undefined || e.op === op) &&
-            (status === undefined || e.status === status)
+            (status === undefined || e.status === status) &&
+            (ns === undefined || e.namespace === ns)
         )
         .map(({ entry: e }) => ({ ...e }));
       return {
         domain: deps.domain,
-        activeToolId: deps.getActiveToolId(),
+        activeToolId: deps.getActiveToolId(callerToolId, ns),
         total: scripts.length,
         dropped: scriptsDropped,
         items: limit === 0 ? [] : matched.slice(-limit),

@@ -28,6 +28,18 @@ bool ParseThread(const Json::Value& params, HSRScriptRequest& request,
   return true;
 }
 
+bool ParseNamespace(const Json::Value& params, HSRScriptRequest& request,
+                    std::string& error) {
+  if (!params.isMember("namespace")) return true;
+  const auto& value = params["namespace"];
+  if (!value.isString()) {
+    error = "Expected string namespace";
+    return false;
+  }
+  request.ns = value.asString() == "agent-lynx" ? "agent-lynx" : "default";
+  return true;
+}
+
 }  // namespace
 
 bool ParseHSRLoadScript(const Json::Value& params, HSRScriptRequest& request,
@@ -44,6 +56,7 @@ bool ParseHSRLoadScript(const Json::Value& params, HSRScriptRequest& request,
   const auto type = source["type"].asString();
   HSRScriptRequest parsed;
   if (!ParseThread(params, parsed, error)) return false;
+  if (!ParseNamespace(params, parsed, error)) return false;
   if (type == "inline") {
     if (!source["script"].isString() || source.isMember("url")) {
       error = "Expected source.script without source.url for inline scripts";
@@ -78,6 +91,7 @@ bool ParseHSREvaluate(const Json::Value& params, HSRScriptRequest& request,
                           HSRScriptRequest::SourceType::kInline,
                           params["expression"].asString()};
   if (!ParseThread(params, parsed, error)) return false;
+  if (!ParseNamespace(params, parsed, error)) return false;
   if (params.isMember("debug")) {
     if (!params["debug"].isBool()) {
       error = "Expected boolean debug";
@@ -97,6 +111,9 @@ bool ParseHSRSchemaLoad(const Json::Value& params, HSRScriptRequest& request,
   }
   Json::Value normalized(Json::objectValue);
   if (params.isMember("thread")) normalized["thread"] = params["thread"];
+  if (params.isMember("namespace")) {
+    normalized["namespace"] = params["namespace"];
+  }
   auto& source = normalized["source"];
   const auto target = params["target"].asString();
   if (target == "script") {

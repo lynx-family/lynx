@@ -22,6 +22,10 @@ parameters:
     default: bts
     enum: [bts, mts, ui]
     description: 'Host Script control context to replace: bts (default), mts, or ui. The other two control contexts are preserved.'
+  - name: namespace
+    type: string
+    optional: true
+    description: 'Tool Realm namespace to replace within the selected control context: default or agent-lynx. Omitted or unrecognized strings normalize to default.'
 returns: []
 notes:
   - Uses the global CDP channel (session -1), not a page Runtime.
@@ -29,12 +33,12 @@ notes:
   - Resource URLs are passed unchanged to the execution boundary, which reuses the platform ResourceFetcher for scheme handling and source loading. Supported schemes and file access depend on that fetcher; the transport does not parse or decode resource URLs.
   - Android uses the process-wide external JS resource provider registered in LynxEnv. A missing provider or unsupported scheme is an execution error. Source fetching runs on the existing IO executor and expires after 30 seconds; late resource callbacks are ignored.
   - Source must be valid UTF-8 and at most 16 MiB. Fetching and byte validation happen before replacing the selected context, so resource failures preserve its previous script.
-  - Replacement clears only the selected control context and its old callbacks, reuses its configured runner and bindings, and executes the new entry in that context. Globals, callbacks, and registrations in the other two contexts are preserved. Live Views and page JS contexts are not destroyed.
+  - Replacement clears only the selected namespace within the selected control context and its old callbacks, reuses the domain runner and shared framework bindings, and executes the new entry in that namespace. Globals, callbacks, and registrations in the sibling namespace and in the other two contexts are preserved. Live Views and page JS contexts are not destroyed.
   - Success means synchronous entry execution finished. The entry completion value is ignored, including Promise values; asynchronous work is not awaited. A script exception cleans up only the failed replacement without restoring its previous script; another load can retry.
-  - Missing, contradictory, or incorrectly typed source fields, and a thread other than bts, mts, or ui, return InvalidParams (-32602). Unsupported platform file access is an execution error.
+  - Missing, contradictory, or incorrectly typed source fields, non-string namespace values, and a thread other than bts, mts, or ui, return InvalidParams (-32602). Unsupported platform file access is an execution error.
   - Runtime failures and abandoned callbacks return ServerError (-32000); malformed completion results return InternalError (-32603).
-  - Host schema routers decode target=script with script or target=url with url, and an optional thread, into LoadHSRScriptFromSchema, sharing the same load boundary. Android exposes this through GlobalDevToolPlatformAndroidDelegate.loadHSRScriptFromSchema with a UI-thread completion callback. Concrete app scheme registration is host-owned.
-  - Another load is rejected with HSR_LOAD_IN_PROGRESS until the current request completes. Evaluation in the context being replaced is rejected with RUNTIME_LOADING; evaluation in the other two contexts continues. Disabling debugging cancels replacement. Resource loads use the debug state at execution time and are not tied to the debug lifecycle in which fetching began.
+  - Host schema routers decode target=script with script or target=url with url, and optional thread and namespace fields, into LoadHSRScriptFromSchema, sharing the same load boundary. Android exposes this through GlobalDevToolPlatformAndroidDelegate.loadHSRScriptFromSchema with a UI-thread completion callback. Concrete app scheme registration is host-owned.
+  - Another load is rejected with HSR_LOAD_IN_PROGRESS until the current request completes. Evaluation in the namespace being replaced is rejected with RUNTIME_LOADING; evaluation in the sibling namespace and in the other two contexts continues. Disabling debugging cancels replacement. Resource loads use the debug state at execution time and are not tied to the debug lifecycle in which fetching began.
   - Client timeout does not cancel running JavaScript.
 examples:
   - title: Replace the UI control script on Android
