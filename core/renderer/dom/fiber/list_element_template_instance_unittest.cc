@@ -2143,6 +2143,7 @@ TEST_P(ListElementTemplateInstanceTest,
   old_style->SetValue("backgroundColor", lepus::Value("#fecaca"));
   old_style->SetValue("opacity", lepus::Value(1));
   old_style->SetValue("border", lepus::Value("3px solid red"));
+  old_style->SetValue("--accent", lepus::Value("red"));
 
   for (bool source_is_string : {false, true}) {
     SCOPED_TRACE(source_is_string ? "StyleTypeDiff" : "StyleDiff");
@@ -2159,7 +2160,8 @@ TEST_P(ListElementTemplateInstanceTest,
     const auto source = source_is_string
                             ? lepus::Value(
                                   "background-color: #fecaca; opacity: 0.4; "
-                                  "border: 3px solid red;")
+                                  "border: 3px solid red; "
+                                  "width: 100px !important;")
                             : lepus::Value(old_style);
     auto [item0, item4] = CreateCompiledListItemsForReuse(
         std::move(root_info), AttributeSlots({source}),
@@ -2168,11 +2170,16 @@ TEST_P(ListElementTemplateInstanceTest,
     auto root = item0->GetRoot();
     ASSERT_NE(root, nullptr);
     // Parse the old string so the test can verify that reuse clears the
-    // previously parsed styles.
+    // previously parsed styles and !important declarations.
     root->ProcessFullRawInlineStyle(nullptr);
     const auto& styles = root->GetCurrentRawInlineStyles();
     ASSERT_TRUE(styles.has_value());
     ASSERT_EQ(styles->count(CSSPropertyID::kPropertyIDBorder), 1u);
+    if (source_is_string) {
+      const auto& important_styles = root->GetCurrentRawImportantInlineStyles();
+      ASSERT_TRUE(important_styles.has_value());
+      ASSERT_EQ(important_styles->count(CSSPropertyID::kPropertyIDWidth), 1u);
+    }
     ASSERT_TRUE(root->ConsumeAllAttributes());
     ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
 
@@ -2182,6 +2189,9 @@ TEST_P(ListElementTemplateInstanceTest,
     ASSERT_NE(background, styles->end());
     EXPECT_EQ(background->second, lepus::Value("#bbf7d0"));
     EXPECT_EQ(styles->count(CSSPropertyID::kPropertyIDBorder), 0u);
+    const auto& important_styles = root->GetCurrentRawImportantInlineStyles();
+    EXPECT_FALSE(important_styles.has_value() && !important_styles->empty());
+    EXPECT_TRUE(root->data_model()->GetCSSInlineVariables().empty());
     const auto opacity = styles->find(CSSPropertyID::kPropertyIDOpacity);
     if (source_is_string) {
       EXPECT_EQ(opacity, styles->end());
@@ -2189,6 +2199,12 @@ TEST_P(ListElementTemplateInstanceTest,
       ASSERT_NE(opacity, styles->end());
       EXPECT_EQ(opacity->second, lepus::Value(1));
     }
+    // Clearing style to empty also clears any inline CSS variables.
+    auto var_style = lepus::Dictionary::Create();
+    var_style->SetValue("--accent", lepus::Value("blue"));
+    item4->SetAttributeSlot(0, lepus::Value(std::move(var_style)));
+    item4->SetAttributeSlot(0, lepus::Value());
+    EXPECT_TRUE(root->data_model()->GetCSSInlineVariables().empty());
     // The absence of a static full-span update confirms use of the direct diff.
     EXPECT_EQ(root->updated_attr_map().count("full-span"), 0u);
   }

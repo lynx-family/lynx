@@ -169,6 +169,10 @@ void ApplyTemplateClassAttribute(Element* element, const lepus::Value& value) {
 // Functions when both paths can share the same attribute setter.
 void ApplyTemplateStyleAttribute(Element* element, const lepus::Value& value) {
   element->RemoveAllInlineStyles();
+  element->RemoveAllImportantInlineStyles();
+  if (element->IsCSSInlineVariablesEnabled()) {
+    element->data_model()->MoveAndClearCSSInlineVariables(nullptr);
+  }
   if (value.IsString()) {
     element->SetRawInlineStyles(base::String(value.String()));
     return;
@@ -177,9 +181,6 @@ void ApplyTemplateStyleAttribute(Element* element, const lepus::Value& value) {
     return;
   }
 
-  if (element->IsCSSInlineVariablesEnabled()) {
-    element->data_model()->MoveAndClearCSSInlineVariables(nullptr);
-  }
   tasm::ForEachLepusValue(value, [element](const lepus::Value& key,
                                            const lepus::Value& item_value) {
     auto key_string_view = key.StringView();

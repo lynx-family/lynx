@@ -712,6 +712,7 @@ ElementTemplateInstance::ElementTemplateInstance(
       bundle_url_(BASE_STATIC_STRING(kDefaultTemplateBundleUrl)) {}
 
 ElementTemplateInstance::~ElementTemplateInstance() {
+  CancelCreateElementTreeTask();
   ClearLogicalChildParentLinks();
 }
 
@@ -910,8 +911,15 @@ void ElementTemplateInstance::EnsureCreateElementTreeTaskScheduled() {
   }
 
   create_element_tree_task_ = CreateElementTreeTask(entry_);
+  create_element_tree_task_cancelled_ =
+      std::make_shared<std::atomic<bool>>(false);
   element_manager_->EnqueuePostMTSRenderTask(
-      base::closure([task = create_element_tree_task_]() { task->Run(); }));
+      base::closure([task = create_element_tree_task_,
+                     cancelled = create_element_tree_task_cancelled_]() {
+        if (!cancelled->load(std::memory_order_acquire)) {
+          task->Run();
+        }
+      }));
 }
 
 base::OnceTaskRefptr<GeneratedElementsResult>
@@ -1591,11 +1599,44 @@ lepus::Value ElementTemplateInstance::GetListItemPlatformInfoFromOptions()
 
 bool ElementTemplateInstance::ReuseElementsFrom(
     ElementTemplateInstance& before_instance) {
+  if (&before_instance == this) {
+    return result_ != nullptr;
+  }
+  // List item recycling keeps old items in the logical list for possible later
+  // re-materialization; preserve the whole-tree nested List guard at this entry
+  // point.
+  if (before_instance.ContainsListTemplate() || ContainsListTemplate()) {
+    return false;
+  }
   if (!HydrateImpl(before_instance, *this)) {
     return false;
   }
   before_instance.ResetMaterializedElements();
   return true;
+}
+
+bool ElementTemplateInstance::CanTransferPhysicalTree(
+    const ElementTemplateInstance& before_instance,
+    const ElementTemplateInstance& after_instance,
+    const Element* expected_mount_parent) {
+  if (&before_instance == &after_instance) {
+    return false;
+  }
+  const auto before_root = before_instance.PeekMaterializedRoot();
+  if (before_root == nullptr ||
+      after_instance.PeekMaterializedRoot() != nullptr) {
+    return false;
+  }
+  if (expected_mount_parent != nullptr &&
+      before_root->parent() != expected_mount_parent) {
+    return false;
+  }
+  if (before_instance.IsListTemplate() || after_instance.IsListTemplate()) {
+    return false;
+  }
+  return before_instance.IsTypedTemplate() ==
+             after_instance.IsTypedTemplate() &&
+         before_instance.GetTemplateType() == after_instance.GetTemplateType();
 }
 
 bool ElementTemplateInstance::HydrateImpl(
@@ -1614,23 +1655,7 @@ bool ElementTemplateInstance::HydrateImpl(
     return after_instance.result_ != nullptr;
   }
 
-  const auto is_same_type = [](const ElementTemplateInstance& a,
-                               const ElementTemplateInstance& b) {
-    return a.IsTypedTemplate() == b.IsTypedTemplate() &&
-           a.GetTemplateType() == b.GetTemplateType();
-  };
-
-  if (after_instance.result_ != nullptr || before_instance.result_ == nullptr ||
-      !is_same_type(before_instance, after_instance)) {
-    // External template types include bundleUrl:templateKey, so different
-    // bundles are normally excluded.
-    return false;
-  }
-
-  // TODO: Support nested List reuse in a follow-up change. Reject trees with
-  // nested Lists until their reuse is supported.
-  if (before_instance.ContainsListTemplate() ||
-      after_instance.ContainsListTemplate()) {
+  if (!CanTransferPhysicalTree(before_instance, after_instance, nullptr)) {
     return false;
   }
 
@@ -1638,6 +1663,7 @@ bool ElementTemplateInstance::HydrateImpl(
   // after_instance. The old instance retains the same root until the outermost
   // caller recursively clears its physical bindings.
   after_instance.result_ = before_instance.result_;
+  after_instance.CancelCreateElementTreeTask();
   after_instance.create_element_tree_task_ = nullptr;
   after_instance.pending_child_mount_slots_.clear();
   after_instance.element_slot_targets_ =
@@ -1708,124 +1734,24 @@ bool ElementTemplateInstance::HydrateImpl(
     TRACE_EVENT_BEGIN(LYNX_TRACE_CATEGORY,
                       ELEMENT_TEMPLATE_INSTANCE_HYDRATE_SLOT_CHILDREN);
     for (int32_t slot_index = 0; slot_index < slot_count; ++slot_index) {
-      // CollectSlotChildren filters empty entries:
-      // [null, oldA, undefined, oldB, oldC] -> [oldA, oldB, oldC].
-      // DiffSlotChildren therefore uses indices in the filtered child arrays.
       auto before_children =
           CollectSlotChildren(before_instance.child_slots_, slot_index);
       auto after_children =
           CollectSlotChildren(after_instance.child_slots_, slot_index);
       const ElementSlotMountPoint* mount_point = nullptr;
-      const Element* mount_parent = nullptr;
       if (slot_index <
           static_cast<int32_t>(after_instance.element_slot_targets_.size())) {
         mount_point = &(after_instance.element_slot_targets_[slot_index]);
-        if (mount_point) {
-          mount_parent = mount_point->parent_.get();
-        }
       }
-      const auto children_size = before_children.size();
-      if (children_size == after_children.size()) {
-        // Check whether this slot's old and new children can be reused pairwise
-        // at matching indices.
-        bool same_pairwise = true;
-        for (size_t index = 0; index < children_size; ++index) {
-          const auto& before_child = before_children[index];
-          const auto& after_child = after_children[index];
-          const auto before_root = before_child->PeekMaterializedRoot();
-          const auto after_root = after_child->PeekMaterializedRoot();
-          // The child counts already match. Each pair must also satisfy:
-          // - The template types match.
-          // - The old instance has a physical root.
-          // - That root belongs to mount_parent when a parent is specified.
-          // - The new instance has no physical root.
-          // same_pairwise stays true only if every pair meets these conditions.
-          if (!is_same_type(*before_child, *after_child) || !before_root ||
-              (mount_parent && mount_parent != before_root->parent()) ||
-              after_root) {
-            // Fall back to DiffSlotChildren if any condition fails.
-            same_pairwise = false;
-            break;
-          }
-        }
-        if (same_pairwise) {
-          bool hydrated_pairwise = true;
-          for (size_t index = 0; index < children_size; ++index) {
-            if (!HydrateImpl(*before_children[index], *after_children[index])) {
-              hydrated_pairwise = false;
-              break;
-            }
-            after_children[index]->SchedulePendingChildMounts();
-          }
-          if (hydrated_pairwise) {
-            // Skip this slot's diff once all children hydrate successfully.
-            continue;
-          }
-        }
+      if (auto diff_result = ReconcileMaterializedSlotChildren(
+              mount_point, before_children, after_children);
+          diff_result.has_value()) {
+        slot_diffs.push_back(
+            SlotDiff{.slot_index = slot_index,
+                     .mount_point = mount_point,
+                     .before_children = std::move(before_children),
+                     .result = std::move(*diff_result)});
       }
-      base::Vector<std::pair<size_t, size_t>> replacements;
-      auto diff_result = DiffSlotChildren(
-          before_children, after_children,
-          [&](const fml::RefPtr<ElementTemplateInstance>& before_child,
-              const fml::RefPtr<ElementTemplateInstance>& after_child) {
-            return is_same_type(*before_child, *after_child);
-          },
-          [&](const fml::RefPtr<ElementTemplateInstance>& before_child,
-              const fml::RefPtr<ElementTemplateInstance>& after_child,
-              size_t before_index, size_t after_index) {
-            // Attempt to transfer the old child's physical tree to the new
-            // child; the return value indicates success.
-            bool reused = HydrateImpl(*before_child, *after_child);
-            const auto root = after_child->PeekMaterializedRoot();
-            if (reused && root != nullptr &&
-                (mount_parent == nullptr || root->parent() == mount_parent)) {
-              return;
-            }
-            /*
-             * If hydration fails, record a replacement for removal and
-             * insertion. For example:
-             *
-             * Old logical tree:
-             *   oldP: ElementP
-             *     └─ oldB: ElementB
-             * New logical tree:
-             *   newP: not materialized
-             *     └─ newB: already owns physical root NewElementB
-             *
-             * HydrateImpl(oldP, newP)
-             *   ├─ newP takes over oldP's ElementP
-             *   ├─ HydrateImpl(oldB, newB)
-             *   │    → newB already has its own root
-             *   │    → returns false before transferring B's physical tree
-             *   ├─ parent records replacements = {(0, 0)}
-             *   ├─ apply removal and insertion
-             *   │    → detach oldB's physical root
-             *   │    → insert newB's existing NewElementB
-             *   └─ the oldP → newP call returns true
-             *
-             * Result:
-             * {removes_ = {0}; inserts_ = {{0, newB}}; moves_ = {}}
-             */
-            replacements.emplace_back(before_index, after_index);
-          },
-          false);
-      for (const auto& replacement : replacements) {
-        diff_result.removes_.push_back(replacement.first);
-        diff_result.inserts_[replacement.second] =
-            after_children[replacement.second];
-        ++diff_result.insert_count_;
-        if (diff_result.moves_[replacement.first] !=
-            SlotChildrenDiffResult::kNoMove) {
-          diff_result.moves_[replacement.first] =
-              SlotChildrenDiffResult::kNoMove;
-          --diff_result.move_count_;
-        }
-      }
-      slot_diffs.push_back(
-          SlotDiff{.slot_index = slot_index,
-                   .mount_point = mount_point,
-                   .before_children = std::move(before_children),
-                   .result = std::move(diff_result)});
     }
     TRACE_EVENT_END(LYNX_TRACE_CATEGORY);
     // 5. Apply the insertions, removals, and moves from DiffSlotChildren.
@@ -1961,8 +1887,54 @@ bool ElementTemplateInstance::HydrateImpl(
   return true;
 }
 
+std::optional<ElementTemplateInstance::SlotChildrenDiffResult>
+ElementTemplateInstance::ReconcileMaterializedSlotChildren(
+    const ElementSlotMountPoint* mount_point,
+    const base::Vector<fml::RefPtr<ElementTemplateInstance>>& before_children,
+    const base::Vector<fml::RefPtr<ElementTemplateInstance>>& after_children) {
+  const Element* mount_parent =
+      mount_point != nullptr ? mount_point->parent_.get() : nullptr;
+  const auto children_size = before_children.size();
+  if (children_size == after_children.size()) {
+    bool same_pairwise = true;
+    for (size_t index = 0; index < children_size; ++index) {
+      if (!CanTransferPhysicalTree(*before_children[index],
+                                   *after_children[index], mount_parent)) {
+        same_pairwise = false;
+        break;
+      }
+    }
+    if (same_pairwise) {
+      for (size_t index = 0; index < children_size; ++index) {
+        HydrateImpl(*before_children[index], *after_children[index]);
+        after_children[index]->SchedulePendingChildMounts();
+      }
+      return std::nullopt;
+    }
+  }
+
+  return DiffSlotChildren(
+      before_children, after_children,
+      [mount_parent](const fml::RefPtr<ElementTemplateInstance>& before_child,
+                     const fml::RefPtr<ElementTemplateInstance>& after_child) {
+        return CanTransferPhysicalTree(*before_child, *after_child,
+                                       mount_parent);
+      },
+      [](const fml::RefPtr<ElementTemplateInstance>& before_child,
+         const fml::RefPtr<ElementTemplateInstance>& after_child, size_t,
+         size_t) {
+        HydrateImpl(*before_child, *after_child);
+        after_child->SchedulePendingChildMounts();
+      },
+      false);
+}
+
+bool ElementTemplateInstance::IsListTemplate() const {
+  return IsTypedTemplate() && typed_tag_.IsEqual(kElementListTag);
+}
+
 bool ElementTemplateInstance::ContainsListTemplate() const {
-  if (IsTypedTemplate() && typed_tag_.IsEqual(kElementListTag)) {
+  if (IsListTemplate()) {
     return true;
   }
   if (!child_slots_.IsArrayOrJSArray()) {
@@ -1987,6 +1959,13 @@ bool ElementTemplateInstance::ContainsListTemplate() const {
   return false;
 }
 
+void ElementTemplateInstance::CancelCreateElementTreeTask() {
+  if (create_element_tree_task_cancelled_ != nullptr) {
+    create_element_tree_task_cancelled_->store(true, std::memory_order_release);
+    create_element_tree_task_cancelled_.reset();
+  }
+}
+
 void ElementTemplateInstance::ResetOwnMaterializedElements() {
   result_ = nullptr;
   attribute_slot_targets_.clear();
@@ -1994,6 +1973,7 @@ void ElementTemplateInstance::ResetOwnMaterializedElements() {
   static_event_targets_.clear();
   element_slot_targets_.clear();
   pending_child_mount_slots_.clear();
+  CancelCreateElementTreeTask();
   create_element_tree_task_ = nullptr;
   materialization_requested_ = false;
 }
