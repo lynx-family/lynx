@@ -270,6 +270,14 @@ export interface NativeApp {
    * This property is optional for compatibility with older native versions.
    */
   readonly isFragmentLayerRender?: boolean;
+  intersectionObserverCommand?(
+    operation: string,
+    observerId: number,
+    selector: string,
+    options?: object,
+    callbackId?: number,
+    componentId?: string
+  ): void;
 
   /**
    * Support from Lynx 2.8

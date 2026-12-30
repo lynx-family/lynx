@@ -152,6 +152,9 @@ public class LynxUIRenderer implements ILynxUIRenderer {
       mLynxUIOwner.attachLynxContext(lynxContext);
       mLynxUIOwner.attachUIBodyView(bodyView);
     }
+    if (mPaintingContext instanceof NativePaintingContext) {
+      ((NativePaintingContext) mPaintingContext).attachUIBodyView(bodyView);
+    }
   }
 
   @Override

@@ -24,6 +24,7 @@ class SelectElementToken {
     CSS_SELECTOR = 0,
     REF_ID = 1,
     ELEMENT_ID = 2,
+    ID_SELECTOR = 3,
   };
 
   // does not support ','

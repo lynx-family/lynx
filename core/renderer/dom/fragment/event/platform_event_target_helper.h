@@ -19,6 +19,7 @@ namespace lynx {
 namespace tasm {
 class PlatformRendererImpl;
 class NativePaintingCtxPlatformRef;
+class ObserverSampleContext;
 
 enum class CoordinateSpace { kScreen, kWindow };
 
@@ -37,6 +38,8 @@ class PlatformEventTargetHelper {
   fml::RefPtr<PlatformEventTarget> GetRootEventTarget();
   fml::RefPtr<PlatformEventTarget> GetEventTarget(int32_t id);
   const auto& GetEventTargets() const { return event_targets_; }
+  bool IsHostAttached() const { return host_attached_; }
+  void SetHostAttached(bool attached) { host_attached_ = attached; }
   void ClearEventTargets();
   // Remove cached targets belonging to an event root.
   void RemoveEventTargetsInEventRoot(int32_t root_id);
@@ -46,7 +49,8 @@ class PlatformEventTargetHelper {
   void ClearActiveEventRoots();
   bool SetEventRootOffsetToPageRoot(int32_t root_id, float offset_x,
                                     float offset_y);
-  bool EnsureEventRootOffsetToPageRoot(int32_t root_id);
+  bool EnsureEventRootOffsetToPageRoot(
+      int32_t root_id, ObserverSampleContext* context = nullptr);
   std::array<float, 2> GetEventRootOffsetToPageRoot(int32_t root_id) const;
   bool SetEventRootSize(int32_t root_id, float width, float height);
   fml::RefPtr<PlatformEventTarget> GetEventRootTree(int32_t root_id) const;
@@ -162,6 +166,7 @@ class PlatformEventTargetHelper {
 
   // owned by NativePaintingCtxPlatformRef
   NativePaintingCtxPlatformRef* platform_ref_{nullptr};
+  bool host_attached_{true};
   // map from id to the EventTarget.
   std::unordered_map<int32_t, fml::RefPtr<PlatformEventTarget>> event_targets_;
   std::unordered_set<int32_t> active_event_root_ids_;

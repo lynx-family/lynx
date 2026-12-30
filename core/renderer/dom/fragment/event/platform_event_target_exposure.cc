@@ -16,7 +16,7 @@
 #include "base/trace/native/trace_event.h"
 #include "core/event/custom_event.h"
 #include "core/renderer/dom/fragment/event/platform_event_target.h"
-#include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
+#include "core/renderer/dom/fragment/event/platform_observer_scheduler.h"
 #include "core/renderer/trace/renderer_trace_event_def.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 
@@ -63,13 +63,6 @@ bool PlatformEventTargetExposure::ExposureTargetDetail::operator<(
   return unique_id_ < other.UniqueId();
 }
 
-void PlatformEventTargetExposure::SetIntervalMs(int interval_ms) {
-  if (interval_ms <= 0 || interval_ms > 1000 || interval_ms_ == interval_ms) {
-    return;
-  }
-  interval_ms_ = interval_ms;
-}
-
 void PlatformEventTargetExposure::AddExposureTarget(
     const fml::RefPtr<PlatformEventTarget>& target,
     const lepus::Value& option) {
@@ -86,9 +79,6 @@ void PlatformEventTargetExposure::AddExposureTarget(
       meta.unique_id,
       ExposureTargetDetail(target, meta.unique_id, meta.is_custom_event,
                            meta.is_global_event, meta.intercept_global_event));
-  if (exposure_target_map_.size() == 1) {
-    StartExposureCheck();
-  }
 }
 
 void PlatformEventTargetExposure::RemoveExposureTarget(
@@ -112,8 +102,8 @@ void PlatformEventTargetExposure::RemoveExposureTarget(
     RemoveCommonAncestorRectMap(target.get());
     exposure_target_map_.erase(it);
   }
-  if (exposure_target_map_.empty()) {
-    StopExposureCheck();
+  if (enabled_ && exposure_target_map_.empty()) {
+    DisappearAll();
   }
 }
 
@@ -136,7 +126,6 @@ void PlatformEventTargetExposure::RemoveExposureTargetsInEventRoot(
     }
   }
 
-  SendEvent(removed_visible_targets, "disexposure");
   for (const auto& detail : removed_visible_targets) {
     visible_target_before_.erase(detail);
   }
@@ -148,16 +137,11 @@ void PlatformEventTargetExposure::RemoveExposureTargetsInEventRoot(
     RemoveCommonAncestorRectMap(it->second.Target().get());
     exposure_target_map_.erase(it);
   }
-  if (exposure_target_map_.empty()) {
-    StopExposureCheck(lepus::Value());
-  }
+  SendEvent(removed_visible_targets, "disexposure");
 }
 
 void PlatformEventTargetExposure::ClearExposureTargetsInEventRoot(
     int32_t root_id) {
-  resume_exposure_check_after_rebuild_ =
-      exposure_check_enabled_ || exposure_check_task_pending_;
-  rebuilding_exposure_target_map_ = true;
   if (exposure_target_map_.empty()) {
     return;
   }
@@ -178,7 +162,6 @@ void PlatformEventTargetExposure::ClearExposureTargetsInEventRoot(
   }
   if (exposure_target_map_.empty()) {
     common_ancestor_rect_map_.clear();
-    InvalidateWindowRect();
   }
 }
 
@@ -186,56 +169,14 @@ void PlatformEventTargetExposure::ClearExposureTargetMap() {
   exposure_target_map_.clear();
   visible_target_before_.clear();
   common_ancestor_rect_map_.clear();
-  exposure_check_enabled_ = false;
-  exposure_check_task_pending_ = false;
-  rebuilding_exposure_target_map_ = false;
-  resume_exposure_check_after_rebuild_ = false;
-  ++exposure_check_generation_;
-  InvalidateWindowRect();
-}
-
-void PlatformEventTargetExposure::DidRebuildExposureTargetMap() {
-  rebuilding_exposure_target_map_ = false;
-  InvalidateWindowRect();
-  RefreshVisibleTargetRefs();
-  if (exposure_target_map_.empty()) {
-    if (!exposure_check_task_pending_) {
-      exposure_check_enabled_ = false;
-    }
-    resume_exposure_check_after_rebuild_ = false;
-    return;
-  }
-  if (resume_exposure_check_after_rebuild_) {
-    StartExposureCheck();
-  }
-  resume_exposure_check_after_rebuild_ = false;
-}
-
-void PlatformEventTargetExposure::InvalidateWindowRect() {
-  window_rect_valid_ = false;
-}
-
-void PlatformEventTargetExposure::StartExposureCheck() {
-  exposure_check_enabled_ = true;
-  if (exposure_target_map_.empty()) {
-    if (rebuilding_exposure_target_map_) {
-      resume_exposure_check_after_rebuild_ = true;
-    }
-    return;
-  }
-  ScheduleNextExposureCheck();
 }
 
 void PlatformEventTargetExposure::StopExposureCheck(
     const lepus::Value& options) {
-  if (!exposure_check_enabled_ && !exposure_check_task_pending_) {
+  if (!enabled_) {
     return;
   }
-  exposure_check_enabled_ = false;
-  exposure_check_task_pending_ = false;
-  rebuilding_exposure_target_map_ = false;
-  resume_exposure_check_after_rebuild_ = false;
-  ++exposure_check_generation_;
+  enabled_ = false;
   bool send_event = true;
   if (options.IsObject()) {
     BASE_STATIC_STRING_DECL(kSendEvent, "sendEvent");
@@ -245,11 +186,15 @@ void PlatformEventTargetExposure::StopExposureCheck(
     }
   }
   if (send_event) {
-    SendEvent(visible_target_before_, "disexposure");
-    visible_target_before_.clear();
+    DisappearAll();
   }
   common_ancestor_rect_map_.clear();
-  InvalidateWindowRect();
+}
+
+void PlatformEventTargetExposure::DisappearAll() {
+  std::set<ExposureTargetDetail> disappeared;
+  disappeared.swap(visible_target_before_);
+  SendEvent(disappeared, "disexposure");
 }
 
 void PlatformEventTargetExposure::AddCommonAncestorRectMap(
@@ -299,20 +244,6 @@ void PlatformEventTargetExposure::ResetCommonAncestorRectMap() {
   }
 }
 
-void PlatformEventTargetExposure::UpdateWindowRectIfNeeded(
-    PlatformEventTargetHelper* helper) {
-  if (helper == nullptr) {
-    return;
-  }
-  float size[2] = {0.f, 0.f};
-  helper->GetScreenSize(size);
-  window_rect_[0] = 0.f;
-  window_rect_[1] = 0.f;
-  window_rect_[2] = size[0];
-  window_rect_[3] = size[1];
-  window_rect_valid_ = true;
-}
-
 void PlatformEventTargetExposure::RefreshVisibleTargetRefs() {
   if (visible_target_before_.empty()) {
     return;
@@ -331,81 +262,29 @@ void PlatformEventTargetExposure::RefreshVisibleTargetRefs() {
   visible_target_before_ = std::move(refreshed_visible_targets);
 }
 
-void PlatformEventTargetExposure::ScheduleNextExposureCheck() {
-  if (!exposure_check_enabled_ || exposure_check_task_pending_) {
-    return;
-  }
-  if (!task_runner_) {
-    exposure_check_enabled_ = false;
-    return;
-  }
-  if (exposure_target_map_.empty() && !rebuilding_exposure_target_map_) {
-    exposure_check_enabled_ = false;
-    return;
-  }
-
-  exposure_check_task_pending_ = true;
-  auto generation = exposure_check_generation_;
-  task_runner_->PostDelayedTask(
-      [weak_this = weak_from_this(), generation]() {
-        auto self = weak_this.lock();
-        if (!self || generation != self->exposure_check_generation_) {
-          return;
-        }
-        self->exposure_check_task_pending_ = false;
-        if (!self->exposure_check_enabled_) {
-          return;
-        }
-        if (self->exposure_target_map_.empty()) {
-          if (self->rebuilding_exposure_target_map_) {
-            self->ScheduleNextExposureCheck();
-          } else {
-            self->exposure_check_enabled_ = false;
-            std::set<ExposureTargetDetail> disappeared_targets;
-            disappeared_targets.swap(self->visible_target_before_);
-            self->SendEvent(disappeared_targets, "disexposure");
-          }
-          return;
-        }
-        self->DoExposureCheck();
-        self->ScheduleNextExposureCheck();
-      },
-      fml::TimeDelta::FromMilliseconds(interval_ms_));
-}
-
-void PlatformEventTargetExposure::DoExposureCheck() {
-  if (exposure_target_map_.empty()) {
-    return;
-  }
+void PlatformEventTargetExposure::DoExposureCheck(
+    ObserverSampleContext& context) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, EXPOSURE_DO_EXPOSURE_CHECK);
-  if (!platform_ref_->EnsureEventTargetTrees()) {
-    if (!visible_target_before_.empty()) {
-      SendEvent(visible_target_before_, "disexposure");
-      visible_target_before_.clear();
-    }
+  if (!context.EnsureEventTargetTrees() || exposure_target_map_.empty()) {
+    DisappearAll();
     return;
   }
-
-  auto* helper = platform_ref_->GetEventTargetHelper();
-  PlatformEventTargetHelper::RootOrigins root_origins;
 
   std::set<ExposureTargetDetail> visible_target_now;
   std::set<ExposureTargetDetail> appear_target_set;
   std::set<ExposureTargetDetail> disappear_target_set;
 
   ResetCommonAncestorRectMap();
-  UpdateWindowRectIfNeeded(helper);
+  const auto size = context.ScreenSize();
+  const float window_rect[4] = {0.f, 0.f, size[0], size[1]};
 
   for (const auto& it : exposure_target_map_) {
     const auto& detail = it.second;
     const auto& target = detail.Target();
-    auto [entry, inserted] = root_origins.try_emplace(target->RootId());
-    if (inserted) {
-      entry->second = helper->GetRootOriginOnScreen(target->RootId());
-    }
-    auto& origin = entry->second;
+    auto origin =
+        context.RootOrigin(target->RootId(), CoordinateSpace::kScreen);
     if (origin && target->IsVisibleForExposure(common_ancestor_rect_map_,
-                                               origin->data(), window_rect_)) {
+                                               origin->data(), window_rect)) {
       visible_target_now.insert(detail);
     }
   }

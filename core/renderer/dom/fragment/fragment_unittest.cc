@@ -32,6 +32,7 @@
 #include "core/renderer/dom/fiber/text_element.h"
 #include "core/renderer/dom/fiber/view_element.h"
 #include "core/renderer/dom/fragment/display_list_builder.h"
+#include "core/renderer/dom/fragment/event/platform_observer_scheduler.h"
 #include "core/renderer/dom/fragment/event/platform_pointer_event.h"
 #include "core/renderer/dom/fragment/event/platform_position_change_observer.h"
 #include "core/renderer/dom/fragment/fragment_behavior.h"
@@ -366,6 +367,11 @@ class TestNativePaintingCtxPlatformRef : public NativePaintingCtxPlatformRef {
   void UseCurrentThreadAsTaskRunnerForTest() {
     fml::MessageLoop::EnsureInitializedForCurrentThread();
     event_target_task_runner_ = fml::MessageLoop::GetCurrent().GetTaskRunner();
+  }
+
+  bool PositionCheckPending() const {
+    return observer_scheduler_.pending_ &
+           PlatformObserverScheduler::kPositionChange;
   }
 
   std::array<float, 2> root_view_location{0.f, 0.f};
@@ -6720,7 +6726,7 @@ TEST_P(PositionChangePointerTest, RefreshesOnTouchEndWithoutNativeTap) {
       1, PlatformEventBundle({}, {PlatformEventName::kPositionChange,
                                   PlatformEventName::kTouchEnd}));
   auto& observer = ref.position_change_observer_;
-  observer.DispatchPositionChange();
+  ref.DispatchPositionChangeEvents();
   using Rect = std::array<float, 4>;
   EXPECT_EQ(observer.targets_[1], (Rect{110.f, 220.f, 50.f, 40.f}));
 
@@ -6744,7 +6750,7 @@ TEST_F(FragmentTest, AppliedListScrollStateRefreshesPositionChange) {
   auto ref = std::make_shared<TestNativePaintingCtxPlatformRef>();
   ref->root_view_location = {100.f, 200.f};
   auto& observer = ref->position_change_observer_;
-  observer.task_runner_ = loop.GetTaskRunner();
+  ref->UseCurrentThreadAsTaskRunnerForTest();
   auto platform = std::make_unique<MockPaintingContext>();
   platform->platform_ref_ = ref;
   PaintingContext painting(std::move(platform));
@@ -6773,13 +6779,13 @@ TEST_F(FragmentTest, AppliedListScrollStateRefreshesPositionChange) {
 
   // Scroll projections refresh positions without host movement or touch input.
   painting.ApplyListScrollState(1, 10.f, 30.f, 200.f, 400.f, true);
-  EXPECT_TRUE(observer.check_pending_);
+  EXPECT_TRUE(ref->PositionCheckPending());
   loop.RunExpiredTasksNow();
   EXPECT_EQ(observer.targets_[100], (Rect{100.f, 230.f, 20.f, 30.f}));
 
   painting.ApplyListScrollState(1, 15.f, 35.f, 200.f, 400.f, true);
   painting.ApplyListScrollState(1, 20.f, 40.f, 200.f, 400.f, true);
-  EXPECT_TRUE(observer.check_pending_);
+  EXPECT_TRUE(ref->PositionCheckPending());
   loop.RunExpiredTasksNow();
   EXPECT_EQ(observer.targets_[100], (Rect{90.f, 220.f, 20.f, 30.f}));
 
@@ -6790,7 +6796,7 @@ TEST_F(FragmentTest, AppliedListScrollStateRefreshesPositionChange) {
   ref->UpdatePlatformEventBundle(100, {});
   painting.ApplyListScrollState(1, 10.f, 30.f, 200.f, 400.f, true);
   EXPECT_TRUE(observer.targets_.empty());
-  EXPECT_FALSE(observer.check_pending_);
+  EXPECT_FALSE(ref->PositionCheckPending());
 }
 
 TEST_F(FragmentTest, PositionChangeTracksListenerWindowRect) {
@@ -6812,33 +6818,30 @@ TEST_F(FragmentTest, PositionChangeTracksListenerWindowRect) {
   ASSERT_NE(platform_ref.EnsureEventTargetTree(kRootId), nullptr);
   auto& observer = platform_ref.position_change_observer_;
   ASSERT_EQ(observer.targets_.count(1), 1u);
-  observer.DispatchPositionChange();
+  platform_ref.DispatchPositionChangeEvents();
   using Rect = std::array<float, 4>;
   EXPECT_EQ(observer.targets_[1], (Rect{110.f, 220.f, 50.f, 40.f}));
 
   // Moving the host view is picked up by the frame-rate sampling.
   platform_ref.root_view_location = {100.f, 150.f};
-  observer.CheckRootViewLocation();
-  EXPECT_TRUE(observer.check_pending_);
-  observer.DispatchPositionChange();
+  auto& scheduler = platform_ref.observer_scheduler_;
+  scheduler.Run(true);
   EXPECT_EQ(observer.targets_[1], (Rect{110.f, 170.f, 50.f, 40.f}));
 
   // A synchronous check samples the latest host position.
   platform_ref.root_view_location = {100.f, 100.f};
-  observer.DispatchPositionChange();
+  platform_ref.DispatchPositionChangeEvents();
   EXPECT_EQ(observer.targets_[1], (Rect{110.f, 120.f, 50.f, 40.f}));
 
   // While detached nothing is sent; re-attaching at the same location still
   // forces a check and drops the dedup cache so every target is reported.
   platform_ref.root_view_in_window = false;
-  observer.DispatchPositionChange();
+  platform_ref.DispatchPositionChangeEvents();
   EXPECT_TRUE(observer.window_origin_lost_);
   observer.UpdateTarget(99, true);
   observer.targets_[99] = Rect{};
   platform_ref.root_view_in_window = true;
-  observer.CheckRootViewLocation();
-  EXPECT_TRUE(observer.check_pending_);
-  observer.DispatchPositionChange();
+  scheduler.Run(true);
   EXPECT_FALSE(observer.window_origin_lost_);
   EXPECT_FALSE(observer.targets_[99].has_value());
   observer.UpdateTarget(99, false);
@@ -6872,7 +6875,7 @@ TEST_F(FragmentTest, PositionChangeUsesPhysicalPixelsAcrossLayoutUnits) {
     platform_ref.root_view_location = {100.f * unit, 200.f * unit};
     platform_ref.UpdatePlatformEventBundle(
         1, PlatformEventBundle({}, {PlatformEventName::kPositionChange}));
-    platform_ref.position_change_observer_.DispatchPositionChange();
+    platform_ref.DispatchPositionChangeEvents();
     using Rect = std::array<float, 4>;
     EXPECT_EQ(platform_ref.position_change_observer_.targets_[1],
               (Rect{330.f, 660.f, 150.f, 120.f}));
@@ -6883,14 +6886,14 @@ TEST_F(FragmentTest, PositionChangeTasksUsePlatformRefLifetime) {
   fml::MessageLoop::EnsureInitializedForCurrentThread();
   auto& loop = fml::MessageLoop::GetCurrent();
   auto ref = std::make_shared<TestNativePaintingCtxPlatformRef>();
-  auto& observer = ref->position_change_observer_;
-  observer.task_runner_ = loop.GetTaskRunner();
-  observer.UpdateTarget(1, true);
-  EXPECT_TRUE(observer.check_pending_);
+  ref->UseCurrentThreadAsTaskRunnerForTest();
+  ref->UpdatePlatformEventBundle(
+      1, PlatformEventBundle({}, {PlatformEventName::kPositionChange}));
+  EXPECT_TRUE(ref->PositionCheckPending());
   loop.RunExpiredTasksNow();
-  EXPECT_FALSE(observer.check_pending_);
+  EXPECT_FALSE(ref->PositionCheckPending());
 
-  observer.RequestCheck();
+  ref->RequestPositionChangeCheck();
   std::weak_ptr<TestNativePaintingCtxPlatformRef> weak_ref = ref;
   ref.reset();
   EXPECT_TRUE(weak_ref.expired());
@@ -6924,18 +6927,18 @@ TEST_F(FragmentTest, PositionChangeTracksIndependentRootOffset) {
   platform_ref.UpdatePlatformEventBundle(
       21, PlatformEventBundle({}, {PlatformEventName::kPositionChange}));
   auto& observer = platform_ref.position_change_observer_;
-  observer.DispatchPositionChange();
-  ASSERT_FALSE(observer.check_pending_);
+  platform_ref.DispatchPositionChangeEvents();
+  ASSERT_FALSE(platform_ref.PositionCheckPending());
   platform_ref.SetPlatformEventRootActive(kIndependentRootId, true);
-  EXPECT_TRUE(observer.check_pending_);
+  EXPECT_TRUE(platform_ref.PositionCheckPending());
   platform_ref.SetPlatformEventRootOffset(kIndependentRootId, 30.f, 40.f);
-  observer.DispatchPositionChange();
+  platform_ref.DispatchPositionChangeEvents();
   using Rect = std::array<float, 4>;
   EXPECT_EQ(observer.targets_[21], (Rect{33.f, 44.f, 50.f, 50.f}));
 
   platform_ref.SetPlatformEventRootOffset(kIndependentRootId, 60.f, 40.f);
-  EXPECT_TRUE(observer.check_pending_);
-  observer.DispatchPositionChange();
+  EXPECT_TRUE(platform_ref.PositionCheckPending());
+  platform_ref.DispatchPositionChangeEvents();
   EXPECT_EQ(observer.targets_[21], (Rect{63.f, 44.f, 50.f, 50.f}));
 
   // A dirty independent root is rebuilt before positions are read.
@@ -6948,14 +6951,14 @@ TEST_F(FragmentTest, PositionChangeTracksIndependentRootOffset) {
       .End();
   independent_renderer->UpdateDisplayList(moved_builder.Build());
   platform_ref.MarkEventTargetRootDirty(kIndependentRootId);
-  observer.DispatchPositionChange();
+  platform_ref.DispatchPositionChangeEvents();
   EXPECT_EQ(observer.targets_[21], (Rect{73.f, 44.f, 50.f, 50.f}));
 }
 
 TEST_F(FragmentTest, PositionChangeObserverUsesConfiguredFrameRate) {
   TestNativePaintingCtxPlatformRef platform_ref;
   platform_ref.SetPositionEventConfig(10);
-  EXPECT_EQ(platform_ref.GetExposureIntervalMs(), 100);
+  EXPECT_EQ(platform_ref.observer_scheduler_.IntervalMs(), 100);
 }
 
 TEST_F(FragmentTest, PlatformEventHandlerSkipsDeletedPointerTargets) {

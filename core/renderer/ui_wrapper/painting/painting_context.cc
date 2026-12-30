@@ -286,6 +286,24 @@ void PaintingContext::ApplyScrollViewState(int32_t sign, float scroll_x,
   });
 }
 
+std::shared_ptr<NativePaintingCtxPlatformRef>
+PaintingContext::GetNativePlatformRef() {
+  const auto& ref = platform_impl_->GetPlatformRef();
+  if (!ref || !ref->IsNativePaintingCtxPlatformRef()) {
+    return nullptr;
+  }
+  return std::static_pointer_cast<NativePaintingCtxPlatformRef>(ref);
+}
+
+void PaintingContext::UpdateIntersectionObserver(
+    IntersectionObserverCommand command) {
+  if (auto ref = GetNativePlatformRef()) {
+    Enqueue([ref = std::move(ref), command = std::move(command)]() mutable {
+      ref->UpdateIntersectionObserver(std::move(command));
+    });
+  }
+}
+
 void PaintingContext::Enqueue(shell::UIOperation op, bool high_priority) {
   if (!platform_impl_->EnableUIOperationQueue() || !ui_operation_queue_) {
     op();

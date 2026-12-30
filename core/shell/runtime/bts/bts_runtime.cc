@@ -642,6 +642,21 @@ void BTSRuntime::EraseJSApiCallback(runtime::js::ApiCallBack callback) {
   app_->EraseApiCallBack(std::move(callback));
 }
 
+void BTSRuntime::DeliverIntersectionObservers(
+    tasm::IntersectionObserverNotifications notifications) {
+  QueueOrExecTask([this, notifications = std::move(notifications)]() mutable {
+    for (auto& notification : notifications) {
+      app_->DeliverIntersectionObserver(std::move(notification));
+    }
+  });
+}
+
+void BTSRuntime::ResetPlatformIntersectionObservers() {
+  if (app_) {
+    app_->ResetPlatformIntersectionObservers();
+  }
+}
+
 void BTSRuntime::CallIntersectionObserver(int32_t observer_id,
                                           int32_t callback_id,
                                           runtime::js::Value data) {

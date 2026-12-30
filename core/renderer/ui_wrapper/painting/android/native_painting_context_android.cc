@@ -173,6 +173,17 @@ void DispatchPlatformTap(JNIEnv *env, jobject /*jcaller*/, jlong nativePtr) {
   platform_ref->DispatchPlatformTap();
 }
 
+void SetIntersectionObserverHostAttached(JNIEnv *, jobject, jlong native_ptr,
+                                         jboolean attached) {
+  auto *context =
+      reinterpret_cast<lynx::tasm::NativePaintingCtxAndroid *>(native_ptr);
+  auto ref = std::static_pointer_cast<lynx::tasm::NativePaintingCtxAndroidRef>(
+      context->GetPlatformRef());
+  if (ref) {
+    ref->SetIntersectionObserverHostAttached(attached == JNI_TRUE);
+  }
+}
+
 void SetPlatformEventRootActive(JNIEnv *env, jobject /*jcaller*/,
                                 jlong nativePtr, jint rootSign,
                                 jboolean active) {

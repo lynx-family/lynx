@@ -202,6 +202,14 @@ bool PlatformEventTarget::ShouldHitTest() const {
   return user_interaction_enabled_ && IsVisible();
 }
 
+bool PlatformEventTarget::IsVisibleForObservation() const {
+  if (!target_helper_->IsHostAttached() || !IsVisible()) {
+    return false;
+  }
+  const auto* renderer = platform_renderer_.get();
+  return !renderer || renderer->GetOpacity() >= 0.01f;
+}
+
 bool PlatformEventTarget::GetPointInTarget(
     float target_point[2], fml::RefPtr<PlatformEventTarget> parent_target,
     float point[2]) {
@@ -354,7 +362,7 @@ bool PlatformEventTarget::IsVisibleForExposure(
   std::vector<fml::RefPtr<PlatformEventTarget>> parent_array;
   auto current = self;
   while (current != nullptr && current->ParentTarget() != current) {
-    if (!current->IsVisible()) {
+    if (!current->IsVisibleForObservation()) {
       return false;
     }
     if (current->EnableExposureUIClip() == LynxEventPropStatus::kEnable ||

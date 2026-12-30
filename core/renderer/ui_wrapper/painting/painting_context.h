@@ -23,6 +23,7 @@
 #include "core/renderer/css/css_font_face_token.h"
 #include "core/renderer/css/css_fragment.h"
 #include "core/renderer/css/css_keyframes_token.h"
+#include "core/renderer/dom/fragment/event/platform_intersection_observer.h"
 #include "core/renderer/trace/renderer_trace_event_def.h"
 #include "core/services/performance/performance_controller.h"
 #include "core/services/timing_handler/timing.h"
@@ -33,6 +34,7 @@ namespace lynx {
 namespace tasm {
 
 class LayoutNode;
+class NativePaintingCtxPlatformRef;
 
 class PaintingContext {
  public:
@@ -143,6 +145,9 @@ class PaintingContext {
   void UpdatePlatformExtraBundle(int32_t id, PlatformExtraBundle* bundle) {
     platform_impl_->UpdatePlatformExtraBundle(id, bundle);
   }
+
+  std::shared_ptr<NativePaintingCtxPlatformRef> GetNativePlatformRef();
+  void UpdateIntersectionObserver(IntersectionObserverCommand command);
 
   inline void Flush() { platform_impl_->Flush(); }
 

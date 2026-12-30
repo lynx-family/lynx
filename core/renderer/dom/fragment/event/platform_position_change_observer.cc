@@ -7,32 +7,29 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <utility>
 
-#include "base/include/fml/time/time_delta.h"
 #include "base/include/value/base_value.h"
 #include "base/include/value/table.h"
 #include "core/event/custom_event.h"
 #include "core/renderer/dom/fragment/event/platform_event_target.h"
 #include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
+#include "core/renderer/dom/fragment/event/platform_observer_scheduler.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 
 namespace lynx::tasm {
 
-void PlatformPositionChangeObserver::UpdateTarget(int32_t sign, bool listens) {
-  if (!listens) {
-    if (targets_.erase(sign)) {
-      if (targets_.empty()) {
-        window_origins_.clear();
-      } else {
-        RequestCheck();
-      }
-    }
-    return;
+bool PlatformPositionChangeObserver::UpdateTarget(int32_t sign, bool listens) {
+  if (listens) {
+    return targets_.try_emplace(sign).second;
   }
-  if (targets_.try_emplace(sign).second) {
-    ScheduleRootViewCheck();
-    RequestCheck();
+  if (!targets_.erase(sign)) {
+    return false;
   }
+  if (targets_.empty()) {
+    Clear();
+  }
+  return true;
 }
 
 void PlatformPositionChangeObserver::Clear() {
@@ -41,70 +38,30 @@ void PlatformPositionChangeObserver::Clear() {
   window_origin_lost_ = false;
 }
 
-void PlatformPositionChangeObserver::RequestCheck() {
-  if (targets_.empty() || check_pending_ || !task_runner_) {
-    return;
-  }
-  check_pending_ = true;
-  // The platform ref owns this observer and keeps it alive during callbacks.
-  task_runner_->PostTask([this, weak_ref = platform_ref_->weak_from_this()]() {
-    if (auto ref = weak_ref.lock()) {
-      DispatchPositionChange();
-    }
-  });
-}
-
-void PlatformPositionChangeObserver::ScheduleRootViewCheck() {
-  if (targets_.empty() || root_view_check_pending_ || !task_runner_) {
-    return;
-  }
-  root_view_check_pending_ = true;
-  // Share the exposure interval so both observers follow observerFrameRate.
-  task_runner_->PostDelayedTask(
-      [this, weak_ref = platform_ref_->weak_from_this()]() {
-        if (auto ref = weak_ref.lock()) {
-          root_view_check_pending_ = false;
-          CheckRootViewLocation();
-          ScheduleRootViewCheck();
-        }
-      },
-      fml::TimeDelta::FromMilliseconds(platform_ref_->GetExposureIntervalMs()));
-}
-
-void PlatformPositionChangeObserver::CheckRootViewLocation() {
+bool PlatformPositionChangeObserver::RootViewMoved(
+    ObserverSampleContext& context) {
   for (const auto& [root_id, previous] : window_origins_) {
-    auto origin = GetWindowOrigin(root_id);
+    auto origin = context.RootOrigin(root_id, CoordinateSpace::kWindow);
     if (root_id == kRootId && !origin) {
       window_origin_lost_ = true;
       continue;
     }
     if (origin != previous || (root_id == kRootId && window_origin_lost_)) {
-      RequestCheck();
-      return;
+      return true;
     }
   }
+  return false;
 }
 
-PlatformEventTargetHelper::RootOrigin
-PlatformPositionChangeObserver::GetWindowOrigin(int32_t root_id) {
-  std::array<float, 2> origin{};
-  if (!platform_ref_->GetRootLocation(root_id, CoordinateSpace::kWindow,
-                                      origin.data()) ||
-      !std::isfinite(origin[0]) || !std::isfinite(origin[1])) {
-    return std::nullopt;
-  }
-  return origin;
-}
-
-void PlatformPositionChangeObserver::DispatchPositionChange() {
-  check_pending_ = false;
-  if (targets_.empty() || !platform_ref_->EnsureEventTargetTrees()) {
+void PlatformPositionChangeObserver::DispatchPositionChange(
+    ObserverSampleContext& context) {
+  if (targets_.empty() || !context.EnsureEventTargetTrees()) {
     return;
   }
   const bool page_was_detached = window_origin_lost_;
   window_origin_lost_ = false;
   window_origins_.clear();
-  auto* helper = platform_ref_->GetEventTargetHelper();
+  auto* helper = &context.Helper();
 
   BASE_STATIC_STRING_DECL(kId, "id");
   BASE_STATIC_STRING_DECL(kDataset, "dataset");
@@ -141,8 +98,9 @@ void PlatformPositionChangeObserver::DispatchPositionChange() {
     const int32_t root_id = target->RootId();
     auto [entry, inserted] = window_origins_.try_emplace(root_id);
     if (inserted) {
-      entry->second = GetWindowOrigin(root_id);
-      if (entry->second && !helper->EnsureEventRootOffsetToPageRoot(root_id)) {
+      entry->second = context.RootOrigin(root_id, CoordinateSpace::kWindow);
+      if (entry->second &&
+          !helper->EnsureEventRootOffsetToPageRoot(root_id, &context)) {
         entry->second.reset();
       }
     }

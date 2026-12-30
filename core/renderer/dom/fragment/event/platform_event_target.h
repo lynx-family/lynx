@@ -160,6 +160,7 @@ class PlatformEventTarget
     const auto* state = PublishedPlatformState();
     return !state || state->is_on_tree.value_or(true);
   }
+  bool IsVisibleForObservation() const;
   LynxEventPropStatus EnableExposureUIClip() const {
     return enable_exposure_ui_clip_;
   }

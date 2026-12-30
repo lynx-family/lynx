@@ -526,9 +526,23 @@ void TasmMediator::CallJSFunction(const std::string& module_id,
   });
 }
 
+void TasmMediator::DeliverIntersectionObservers(
+    tasm::IntersectionObserverNotifications notifications) {
+  if (runtime_actor_) {
+    runtime_actor_->ActAsync(
+        [notifications = std::move(notifications)](auto& runtime) mutable {
+          runtime->DeliverIntersectionObservers(std::move(notifications));
+        });
+  }
+}
+
 void TasmMediator::OnJSAppReload(
     tasm::TemplateData data,
     const std::shared_ptr<tasm::PipelineOptions>& pipeline_options) {
+  if (page_options_.IsFragmentLayerRender() && engine_actor_ &&
+      engine_actor_->Impl()) {
+    engine_actor_->Impl()->ResetIntersectionObservers();
+  }
   if (!runtime_actor_) {
     return;
   }

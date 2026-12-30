@@ -88,6 +88,7 @@ class PlatformRenderer : public fml::RefCountedThreadSafeStorage,
 
   virtual base::String GetExtendedRendererTagName() const = 0;
 
+  float GetOpacity() const { return opacity_; }
   const PlatformRendererState* GetPlatformState() const {
     return &platform_state_;
   }
@@ -147,6 +148,9 @@ class PlatformRenderer : public fml::RefCountedThreadSafeStorage,
   }
 
   void ReleaseSelf() const override = 0;
+
+ protected:
+  float opacity_{1.f};
 
  private:
   PlatformRendererState platform_state_;

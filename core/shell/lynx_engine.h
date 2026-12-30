@@ -18,6 +18,7 @@
 #include "core/public/prop_bundle.h"
 #include "core/public/pub_value.h"
 #include "core/renderer/data/template_data.h"
+#include "core/renderer/dom/fragment/event/platform_intersection_observer.h"
 #include "core/renderer/dom/vdom/radon/node_select_options.h"
 #include "core/renderer/layout_scheduler/layout_scheduler.h"
 #include "core/renderer/template_assembler.h"
@@ -43,6 +44,8 @@ class LynxEngine {
     ~Delegate() override = default;
 
     using tasm::TemplateAssembler::Delegate::InvokeUIMethod;
+    virtual void DeliverIntersectionObservers(
+        tasm::IntersectionObserverNotifications notifications) {}
 
     virtual void StopVsync() {}
     virtual void NotifyJSUpdatePageData() = 0;
@@ -293,6 +296,11 @@ class LynxEngine {
   void UpdateI18nResource(const std::string& key, const std::string& new_data);
 
   void Flush();
+
+  void UpdateIntersectionObserver(tasm::IntersectionObserverCommand command);
+  void ResetIntersectionObservers();
+  void DeliverIntersectionObservers(
+      tasm::IntersectionObserverNotifications notifications);
 
   void InvokeUIMethod(const tasm::NodeSelectRoot& root,
                       const tasm::NodeSelectOptions& options,

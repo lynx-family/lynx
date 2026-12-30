@@ -67,6 +67,11 @@ std::vector<float> NativePaintingCtxAndroidRef::GetTransformValue(
   return GetTransformValueForEventTarget(sign, offsets);
 }
 
+bool NativePaintingCtxAndroidRef::GetEventRootHostSize(int32_t root_id,
+                                                       float size[2]) {
+  return view_manager_ && view_manager_->GetEventRootHostSize(root_id, size);
+}
+
 bool NativePaintingCtxAndroidRef::GetRootLocation(int32_t root_id,
                                                   CoordinateSpace space,
                                                   float location[2]) {

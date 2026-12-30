@@ -28,6 +28,7 @@ class NativePaintingCtxPlatformHarmonyRef
   void SetNeedMarkPaintEndTiming(const tasm::PipelineID& pipeline_id) override;
   std::vector<float> GetTransformValue(
       int32_t sign, const std::vector<float>& offsets) override;
+  bool GetEventRootHostSize(int32_t root_id, float size[2]) override;
   bool GetRootLocation(int32_t root_id, CoordinateSpace space,
                        float location[2]) override;
   void GetScreenSize(float size[2]) override;

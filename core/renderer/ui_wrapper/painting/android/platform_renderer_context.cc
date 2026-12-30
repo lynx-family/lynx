@@ -675,6 +675,22 @@ bool PlatformRendererContext::GetRootLocation(int32_t root_id, bool on_screen,
   return true;
 }
 
+bool PlatformRendererContext::GetEventRootHostSize(int32_t root_id,
+                                                   float size[2]) {
+  base::android::ScopedLocalJavaRef<jobject> local_ref(java_ref_);
+  if (local_ref.IsNull()) {
+    return false;
+  }
+  JNIEnv* env = base::android::AttachCurrentThread();
+  auto array = Java_PlatformRendererContext_getEventRootHostSize(
+      env, local_ref.Get(), root_id);
+  if (array.IsNull()) {
+    return false;
+  }
+  env->GetFloatArrayRegion(array.Get(), 0, 2, size);
+  return true;
+}
+
 std::vector<float> PlatformRendererContext::GetScreenSize() {
   std::vector<float> res;
   base::android::ScopedLocalJavaRef<jobject> local_ref(java_ref_);

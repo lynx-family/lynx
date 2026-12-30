@@ -5,6 +5,7 @@ package com.lynx.tasm.behavior.render;
 
 import android.graphics.PointF;
 import android.view.MotionEvent;
+import android.view.View;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import com.lynx.tasm.behavior.BehaviorRegistry;
@@ -12,6 +13,7 @@ import com.lynx.tasm.behavior.IPaintingContext;
 import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.ui.MeaningfulPaintingArea;
 import com.lynx.tasm.behavior.ui.UIBody;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,6 +33,9 @@ public class NativePaintingContext implements IPaintingContext {
   @Nullable private float[] mPlatformConsumeSlideEventAngles;
 
   @NonNull private final PlatformRendererContext mPlatformRendererContext;
+  private final ObserverHostAttachListener mObserverHostListener =
+      new ObserverHostAttachListener(this);
+  private WeakReference<UIBody.UIBodyView> mObserverHost = new WeakReference<>(null);
   private boolean mDestroyed = false;
   private long mTextra = 0;
   private LynxContext mContext;
@@ -44,6 +49,7 @@ public class NativePaintingContext implements IPaintingContext {
     }
     mNativePtr = nativeCreatePaintingContext(this, mPlatformRendererContext.getNativePtr(),
         mPlatformRendererContext.getTextLayout(), mTextra);
+    updateIntersectionObserverHost(rootView);
   }
 
   @Override
@@ -52,6 +58,7 @@ public class NativePaintingContext implements IPaintingContext {
       return;
     }
     mDestroyed = true;
+    updateIntersectionObserverHost(null);
     mEventBehavior = EVENT_BEHAVIOR_NONE;
     mPlatformEventTargetInfo = null;
     mPlatformConsumeSlideEventAngles = null;
@@ -86,7 +93,51 @@ public class NativePaintingContext implements IPaintingContext {
 
   public void attachUIBodyView(UIBody.UIBodyView view) {
     mPlatformRendererContext.setRootView(view);
+    updateIntersectionObserverHost(view);
   }
+
+  private void updateIntersectionObserverHost(@Nullable UIBody.UIBodyView view) {
+    UIBody.UIBodyView previous = mObserverHost.get();
+    if (view != null && previous == view) {
+      return;
+    }
+    if (previous != null) {
+      previous.removeOnAttachStateChangeListener(mObserverHostListener);
+    }
+    mObserverHost = new WeakReference<>(view);
+    if (view != null) {
+      view.addOnAttachStateChangeListener(mObserverHostListener);
+    }
+    mObserverHostListener.updateAttachment(view != null && view.getWindowToken() != null);
+  }
+
+  private static final class ObserverHostAttachListener
+      implements View.OnAttachStateChangeListener {
+    private final WeakReference<NativePaintingContext> mContext;
+
+    ObserverHostAttachListener(NativePaintingContext context) {
+      mContext = new WeakReference<>(context);
+    }
+
+    @Override
+    public void onViewAttachedToWindow(View view) {
+      updateAttachment(true);
+    }
+
+    @Override
+    public void onViewDetachedFromWindow(View view) {
+      updateAttachment(false);
+    }
+
+    private void updateAttachment(boolean attached) {
+      NativePaintingContext context = mContext.get();
+      if (context != null && !context.mDestroyed && context.mNativePtr != 0) {
+        context.nativeSetIntersectionObserverHostAttached(context.mNativePtr, attached);
+      }
+    }
+  }
+
+  private native void nativeSetIntersectionObserverHostAttached(long nativePtr, boolean attached);
 
   @Override
   public void setLynxEngineActorForPlatformContextRef(long ptr) {

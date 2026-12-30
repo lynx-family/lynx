@@ -269,6 +269,15 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   }
 
   @CalledByNative
+  float[] getEventRootHostSize(int rootSign) {
+    View view = getEventRootHostView(rootSign);
+    if (view == null || view.getWindowToken() == null) {
+      return null;
+    }
+    return new float[] {view.getWidth(), view.getHeight()};
+  }
+
+  @CalledByNative
   public float[] getScreenSize() {
     float[] res = new float[] {0, 0};
     if (mContext != null) {

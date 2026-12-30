@@ -121,7 +121,6 @@ class PlatformRendererImpl : public PlatformRenderer {
   PlatformRendererType type_;
   base::String tag_name_;
 
-  SubtreeProperty opacity_;
   base::auto_create_optional<SubtreeProperty> transform_;
   // Property-only lists are temporary; the renderer owns the active clip.
   struct {

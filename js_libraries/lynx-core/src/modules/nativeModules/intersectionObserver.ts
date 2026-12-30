@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 import { IntersectionObserver as IIntersectionObserver } from '@lynx-js/types';
+import type { NativeApp } from '../../app/interface';
 
 export interface IntersectionObserverModule {
   createIntersectionObserver: Function;
@@ -101,12 +102,16 @@ export class IntersectionObserver implements IIntersectionObserver {
 
 export class IntersectionObserverManager {
   private readonly _nativeModules: object;
+  private readonly _nativeApp: NativeApp;
+  private readonly _platformComponents = new Map<number, string>();
+  private _platformModule?: IntersectionObserverModule;
   private _observerId: number;
   private _observers: object;
   private readonly _defaultOptions: object;
 
-  constructor(nativeModules: object) {
+  constructor(nativeModules: object, nativeApp: NativeApp) {
     this._nativeModules = nativeModules;
+    this._nativeApp = nativeApp;
     this._observerId = 0;
     this._observers = {};
     this._defaultOptions = {
@@ -116,13 +121,40 @@ export class IntersectionObserverManager {
     };
   }
 
+  private getObserverModule(): IntersectionObserverModule {
+    const nativeApp = this._nativeApp;
+    if (
+      !nativeApp.isFragmentLayerRender ||
+      !nativeApp.intersectionObserverCommand
+    ) {
+      return this._nativeModules['IntersectionObserverModule'];
+    }
+    if (!this._platformModule) {
+      const command = nativeApp.intersectionObserverCommand.bind(nativeApp);
+      const scopes = this._platformComponents;
+      this._platformModule = {
+        createIntersectionObserver: (id, component, args) => {
+          scopes.set(id, component);
+          command('create', id, '', args);
+        },
+        relativeTo: (id, selector, margins) =>
+          command('element', id, selector, margins, undefined, scopes.get(id)),
+        relativeToViewport: (id, margins) =>
+          command('viewport', id, '', margins),
+        relativeToScreen: (id, margins) => command('screen', id, '', margins),
+        observe: (id, target, callback) =>
+          command('observe', id, target, undefined, callback, scopes.get(id)),
+        disconnect: (id) => command('disconnect', id, ''),
+      };
+    }
+    return this._platformModule;
+  }
+
   createIntersectionObserver(
     componentId: string,
     options?: object
   ): IntersectionObserver {
-    let intersectionObserverModule = this._nativeModules[
-      'IntersectionObserverModule'
-    ];
+    const intersectionObserverModule = this.getObserverModule();
     const observer = new IntersectionObserver(
       this._observerId,
       intersectionObserverModule,
@@ -143,6 +175,14 @@ export class IntersectionObserverManager {
   }
 
   removeObserver(observerId: number): void {
-    this._observers[observerId] = null;
+    delete this._observers[observerId];
+    this._platformComponents.delete(observerId);
+  }
+
+  resetPlatformObservers(): void {
+    for (const id of this._platformComponents.keys()) {
+      delete this._observers[id];
+    }
+    this._platformComponents.clear();
   }
 }

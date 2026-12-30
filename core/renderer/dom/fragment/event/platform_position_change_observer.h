@@ -8,15 +8,14 @@
 #include <array>
 #include <cstdint>
 #include <optional>
-#include <utility>
 
-#include "base/include/fml/task_runner.h"
 #include "base/include/vector.h"
 #include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
 
 namespace lynx::tasm {
 
 class NativePaintingCtxPlatformRef;
+class ObserverSampleContext;
 
 // Sends positionchange geometry in physical pixels when the window rect
 // changes. Layout and list scroll updates request a coalesced check; while
@@ -24,29 +23,24 @@ class NativePaintingCtxPlatformRef;
 // interval to catch host movement.
 class PlatformPositionChangeObserver {
  public:
-  PlatformPositionChangeObserver(NativePaintingCtxPlatformRef* platform_ref,
-                                 fml::RefPtr<fml::TaskRunner> task_runner)
-      : platform_ref_(platform_ref), task_runner_(std::move(task_runner)) {}
+  explicit PlatformPositionChangeObserver(
+      NativePaintingCtxPlatformRef* platform_ref)
+      : platform_ref_(platform_ref) {}
 
-  void UpdateTarget(int32_t sign, bool listens);
+  bool UpdateTarget(int32_t sign, bool listens);
   void Clear();
-  void RequestCheck();
+  bool HasTargets() const { return !targets_.empty(); }
+  bool RootViewMoved(ObserverSampleContext& context);
+  void OnHostDetached() { window_origin_lost_ = HasTargets(); }
   // Sends pending changes now, e.g. before a tap that may read the positions.
-  void DispatchPositionChange();
+  void DispatchPositionChange(ObserverSampleContext& context);
 
  private:
-  void ScheduleRootViewCheck();
-  void CheckRootViewLocation();
-  PlatformEventTargetHelper::RootOrigin GetWindowOrigin(int32_t root_id);
-
   NativePaintingCtxPlatformRef* platform_ref_{nullptr};
-  fml::RefPtr<fml::TaskRunner> task_runner_;
   // Listener sign -> last physical-pixel window rect, absent until first
   // sample.
   base::OrderedFlatMap<int32_t, std::optional<std::array<float, 4>>> targets_;
   PlatformEventTargetHelper::RootOrigins window_origins_;
-  bool check_pending_{false};
-  bool root_view_check_pending_{false};
   // Set while the window location is unavailable, e.g. the host is detached.
   bool window_origin_lost_{false};
 };
