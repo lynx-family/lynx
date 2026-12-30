@@ -22,7 +22,7 @@ void UpdateHostScriptDebugState(bool) {}
 
 void LoadHostScriptRuntime(std::string, std::string,
                            ProcessRuntime::Completion completion,
-                           ProcessRuntime::Domain) {
+                           ProcessRuntime::Domain, std::string) {
   ProcessRuntime::Result result;
   result.error = "HSR_DEBUG_LIBRARY_REQUIRED";
   if (completion) completion(std::move(result));
@@ -31,7 +31,7 @@ void LoadHostScriptRuntime(std::string, std::string,
 void EvaluateHostScriptRuntime(ProcessRuntime::Domain domain,
                                std::string source, std::string url,
                                ProcessRuntime::Completion completion,
-                               bool debug) {
+                               bool debug, std::string) {
   ProcessRuntime::Result result;
   result.error = "HSR_DEBUG_LIBRARY_REQUIRED";
   if (completion) completion(std::move(result));

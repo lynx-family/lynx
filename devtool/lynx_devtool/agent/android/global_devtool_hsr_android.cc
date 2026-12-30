@@ -24,6 +24,7 @@ struct PendingLoad {
   bool fetching = false;
   ProcessRuntime::Domain domain = ProcessRuntime::Domain::kBTS;
   std::string url;
+  std::string ns = "default";
   Callback callback;
   fml::RefPtr<fml::TaskRunner> runner;
 };
@@ -41,6 +42,7 @@ void FinishLoad(uint64_t id, const std::string& error) {
   auto callback = std::move(load.callback);
   load.fetching = false;
   load.url.clear();
+  load.ns = "default";
   load.runner = nullptr;
   std::move(callback)(Json::Value(Json::objectValue), error);
 }
@@ -61,7 +63,7 @@ void SourceLoaded(uint64_t id, std::string source, const std::string& error) {
         runner->PostTask(
             [id, error = std::move(error)] { FinishLoad(id, error); });
       },
-      load.domain);
+      load.domain, load.ns);
 }
 
 void StartLoad(HSRScriptRequest request, Callback callback,
@@ -77,6 +79,7 @@ void StartLoad(HSRScriptRequest request, Callback callback,
   load.callback = std::move(callback);
   load.runner = std::move(runner);
   load.domain = RuntimeDomain(request.thread);
+  load.ns = std::move(request.ns);
   load.url = request.source_type == HSRScriptRequest::SourceType::kUrl
                  ? request.source
                  : "host-script://cdp-main.js";
@@ -137,7 +140,7 @@ void Evaluate(HSRScriptRequest request, Callback callback) {
           std::move(callback)(std::move(response), error);
         }
       },
-      request.debug);
+      request.debug, std::move(request.ns));
 }
 }  // namespace
 

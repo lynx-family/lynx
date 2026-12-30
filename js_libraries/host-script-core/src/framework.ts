@@ -30,11 +30,14 @@ import {
   FrameworkMethod,
   InterceptKind,
   InterceptKindNames,
+  RealmEvalMode,
   ToolOp,
 } from './protocol.js';
 import type {
   BootstrapConfig,
   BootstrapExports,
+  ControlRequest,
+  ControlResult,
   DispatchOutcome,
   FrameworkErrorEnvelope,
   HsrFrameworkViewCounts,
@@ -42,11 +45,17 @@ import type {
   HsrFrameworkViewRecord,
   HsrFrameworkViewSummary,
   HsrNativeBridge,
+  RealmOpResult,
 } from './protocol.js';
 
 // Per-View retained lifecycle cap and recently-destroyed View buffer cap.
 const MAX_VIEW_LIFECYCLE = 256;
 const MAX_DESTROYED_VIEWS = 1024;
+const DEFAULT_NAMESPACE = 'default';
+const AGENT_LYNX_NAMESPACE = 'agent-lynx';
+
+const normalizeNamespace = (raw: unknown): string =>
+  raw === AGENT_LYNX_NAMESPACE ? AGENT_LYNX_NAMESPACE : DEFAULT_NAMESPACE;
 
 interface HandlerLink {
   next?: FrameworkHandlerEntry;
@@ -57,6 +66,7 @@ interface FrameworkHandlerEntry extends HandlerLink {
   observe: boolean;
   id: number;
   toolId: number;
+  namespace: string;
   kind: number;
   active: boolean;
   tokenId: number;
@@ -70,11 +80,18 @@ interface ToolTimerRecord {
   cancelled: boolean;
 }
 
+interface StagedHandlerRecord {
+  entry: FrameworkHandlerEntry;
+  disposed: boolean;
+}
+
 interface ToolRecord {
   toolId: number;
+  namespace: string;
+  commitGen: number;
   staged: boolean;
   alive: boolean;
-  handlersByKind: HandlerLink[];
+  stagedHandlers: StagedHandlerRecord[];
   stagedTasks: (() => void)[];
   timers: Map<number, ToolTimerRecord>;
   watchedViews: Set<string>;
@@ -89,6 +106,7 @@ interface PendingCallbackState {
   cursor: FrameworkHandlerEntry;
   original?: Record<string, unknown>;
   lastHandlerId: number;
+  callGen: number;
   event: Record<string, unknown>;
   mergedPatch: Record<string, unknown>;
   viewId: string;
@@ -128,18 +146,72 @@ export function bootstrapFramework(
   const domain = config.domain;
   let active = true;
   let dispatching = false;
-  let activeToolId = 0;
+  let latestActiveToolId = 0;
   let nextHandlerId = 1;
   let nextAsyncId = 1;
   let nextViewSeq = 1;
 
   const tools = new intrinsics.Map<number, ToolRecord>();
+  const activeToolsByNamespace = new intrinsics.Map<string, number>();
+  const domainHandlersByKind: HandlerLink[] = [];
   const unarmed = new intrinsics.Map<number, PendingState>();
   const armed = new intrinsics.Map<number, PendingState>();
   const activeKinds: boolean[] = [];
   for (let i = 0; i < InterceptKindNames.length; i++) {
+    domainHandlersByKind.push({});
     activeKinds.push(false);
   }
+
+  const isToolActive = (tool: ToolRecord | undefined): tool is ToolRecord =>
+    Boolean(
+      tool &&
+        tool.alive &&
+        !tool.staged &&
+        activeToolsByNamespace.get(tool.namespace) === tool.toolId
+    );
+
+  const isToolEligible = (tool: ToolRecord | undefined, gen = 0): boolean =>
+    isToolActive(tool) && (gen === 0 || tool.commitGen <= gen);
+
+  const forEachActiveTool = (fn: (tool: ToolRecord) => void): void => {
+    const ids: number[] = [];
+    activeToolsByNamespace.forEach((tid) => ids.push(tid));
+    for (let i = 0; i < ids.length; i++) {
+      const t = tools.get(ids[i]);
+      if (isToolActive(t)) fn(t);
+    }
+  };
+
+  const hasEligibleTool = (gen = 0): boolean => {
+    let ok = false;
+    activeToolsByNamespace.forEach((tid) => {
+      if (isToolEligible(tools.get(tid), gen)) ok = true;
+    });
+    return ok;
+  };
+
+  const resolveActiveToolId = (
+    preferredToolId?: number,
+    explicitNamespace?: string,
+    gen = 0
+  ): number => {
+    if (explicitNamespace !== undefined) {
+      const tid = activeToolsByNamespace.get(explicitNamespace) ?? 0;
+      return isToolEligible(tools.get(tid), gen) ? tid : 0;
+    }
+    if (preferredToolId !== undefined) {
+      const pref = tools.get(preferredToolId);
+      if (isToolEligible(pref, gen)) return pref!.toolId;
+    }
+    for (const tid of [
+      latestActiveToolId,
+      activeToolsByNamespace.get(DEFAULT_NAMESPACE) ?? 0,
+      activeToolsByNamespace.get(AGENT_LYNX_NAMESPACE) ?? 0,
+    ]) {
+      if (isToolEligible(tools.get(tid), gen)) return tid;
+    }
+    return 0;
+  };
 
   // Persistent process-level state living in the Framework Realm:
   // Unified View ledger (live + bounded recently-destroyed ring buffer).
@@ -240,22 +312,26 @@ export function bootstrapFramework(
   }
 
   const getActiveInterceptors = (
-    eventFilter?: string
+    eventFilter?: string,
+    namespaceFilter?: string
   ): HsrDebugInterceptorEntry[] => {
     const out: HsrDebugInterceptorEntry[] = [];
-    const activeTool = tools.get(activeToolId);
-    if (!activeTool || !activeTool.alive || activeTool.staged) return out;
     for (let k = 0; k < InterceptKindNames.length; k++) {
       const eventName = InterceptKindNames[k];
       if (eventFilter !== undefined && eventName !== eventFilter) continue;
       let orderIndex = 0;
-      for (let e = activeTool.handlersByKind[k].next; e; e = e.next) {
-        if (!e.active) continue;
+      for (let e = domainHandlersByKind[k].next; e; e = e.next) {
+        if (!e.active || !isToolActive(tools.get(e.toolId))) continue;
+        const currentOrder = orderIndex++;
+        if (namespaceFilter !== undefined && e.namespace !== namespaceFilter) {
+          continue;
+        }
         out.push({
           handlerId: e.id,
+          namespace: e.namespace,
           event: eventName,
           priority: e.priority,
-          orderIndex: orderIndex++,
+          orderIndex: currentOrder,
           observe: e.observe,
           toolId: e.toolId,
           sourceEntryId: e.sourceEntryId,
@@ -273,7 +349,7 @@ export function bootstrapFramework(
   const ledger = createDebugLedger(
     {
       domain,
-      getActiveToolId: () => activeToolId,
+      getActiveToolId: resolveActiveToolId,
       getActiveInterceptors,
       isTracingEnabled,
     },
@@ -474,13 +550,13 @@ export function bootstrapFramework(
 
   const syncKindActive = (kind: number): void => {
     if (!config.enableInterceptor) return;
-    const activeTool = tools.get(activeToolId);
-    const desired = Boolean(
-      activeTool &&
-        activeTool.alive &&
-        !activeTool.staged &&
-        activeTool.handlersByKind[kind].next
-    );
+    let desired = false;
+    for (let e = domainHandlersByKind[kind].next; e; e = e.next) {
+      if (e.active && isToolActive(tools.get(e.toolId))) {
+        desired = true;
+        break;
+      }
+    }
     if (activeKinds[kind] !== desired) {
       activeKinds[kind] = desired;
       bridge.dispatch(BridgeOp.InterceptorSetActive, { kind, active: desired });
@@ -524,29 +600,35 @@ export function bootstrapFramework(
     return ids;
   };
 
-  const findHandlerLink = (
-    tool: ToolRecord,
+  const insertDomainHandler = (entry: FrameworkHandlerEntry): void => {
+    // Insert after existing peers so equal priorities keep registration order.
+    let link = domainHandlersByKind[entry.kind];
+    while (link.next && link.next.priority <= entry.priority) {
+      link = link.next;
+    }
+    entry.next = link.next;
+    link.next = entry;
+  };
+
+  const findDomainHandlerLink = (
+    toolId: number,
     id: number
   ): HandlerLink | undefined => {
-    for (const head of tool.handlersByKind) {
+    for (const head of domainHandlersByKind) {
       let link = head;
       while (link.next) {
-        if (link.next.id === id) return link;
+        if (link.next.id === id && link.next.toolId === toolId) return link;
         link = link.next;
       }
     }
     return undefined;
   };
 
-  const isHandlerRegistered = (toolId: number, handlerId: number): boolean => {
-    const tool = tools.get(toolId);
-    return !!(
-      tool?.alive &&
-      !tool.staged &&
-      toolId === activeToolId &&
-      findHandlerLink(tool, handlerId)
+  const isHandlerRegistered = (toolId: number, handlerId: number): boolean =>
+    Boolean(
+      isToolActive(tools.get(toolId)) &&
+        findDomainHandlerLink(toolId, handlerId)
     );
-  };
 
   const toProceed = (
     patch: Record<string, unknown>
@@ -620,6 +702,7 @@ export function bootstrapFramework(
           payload: parsed.cleaned,
           asyncId,
           handlerId: entry.id,
+          toolId: entry.toolId,
         };
         // Keep invocation context from earlier chain.next({ context }) while
         // discarding method/args request changes.
@@ -671,8 +754,14 @@ export function bootstrapFramework(
 
   const hasPendingObserver = (state: PendingCallbackState): boolean => {
     for (let entry = state.cursor.next; entry; entry = entry.next) {
-      if (entry.active && entry.id <= state.lastHandlerId && entry.observe)
+      if (
+        entry.active &&
+        entry.id <= state.lastHandlerId &&
+        entry.observe &&
+        isToolEligible(tools.get(entry.toolId), state.callGen)
+      ) {
         return true;
+      }
     }
     return false;
   };
@@ -682,12 +771,18 @@ export function bootstrapFramework(
     event: Record<string, unknown>,
     target: Record<string, unknown>,
     viewId: string,
-    viewUrl: string
+    viewUrl: string,
+    callGen = 0
   ): void => {
     if (!isTracingEnabled()) return;
-    const tool = tools.get(activeToolId);
-    const toolId = tool && tool.alive && !tool.staged ? tool.toolId : 0;
-    ledger.recordPassive(kind, event, target, viewId, viewUrl, toolId);
+    ledger.recordPassive(
+      kind,
+      event,
+      target,
+      viewId,
+      viewUrl,
+      resolveActiveToolId(undefined, undefined, callGen)
+    );
   };
 
   const dispatchChain = (
@@ -696,11 +791,11 @@ export function bootstrapFramework(
     mergedPatch: Record<string, unknown>,
     viewId: string,
     viewUrl: string,
+    callGen = 0,
     resume?: PendingCallbackState,
     decision?: ReturnType<typeof evaluateDecision>
   ): DispatchOutcome | undefined => {
     if (!active) return undefined;
-    const tool = tools.get(activeToolId);
     const splitRequest = hasRequest(kind);
     const target = (splitRequest ? event.request : event) as Record<
       string,
@@ -708,15 +803,13 @@ export function bootstrapFramework(
     >;
     const tracing = !resume && isTracingEnabled();
     if (!resume) {
-      const toolReady = Boolean(tool && tool.alive && !tool.staged);
-      const head = toolReady ? tool!.handlersByKind[kind] : undefined;
-      if (!head || !head.next) {
-        recordPassiveEvent(kind, event, target, viewId, viewUrl);
+      if (!hasEligibleTool(callGen) || !domainHandlersByKind[kind].next) {
+        recordPassiveEvent(kind, event, target, viewId, viewUrl, callGen);
         return undefined;
       }
     }
-    if (!tool || !tool.alive || tool.staged) return undefined;
-    const start = resume?.cursor ?? tool.handlersByKind[kind];
+    if (!hasEligibleTool(callGen)) return undefined;
+    const start = resume?.cursor ?? domainHandlersByKind[kind];
     if (!start) return toProceed(mergedPatch);
     // A higher registration ID can precede an older node. Ignore new entries
     // without stopping the walk, including when resuming after a Promise.
@@ -728,11 +821,13 @@ export function bootstrapFramework(
     let draft: TraceDraft | null = resume ? resume.traceDraft : null;
     let original = resume?.original;
     for (let entry = start.next; entry; entry = entry.next) {
-      if (!active || !tool.alive || tool.toolId !== activeToolId) {
+      if (!active) {
         ledger.finalizeTrace(draft, 'cancelled', undefined, 'Tool replaced');
         return undefined;
       }
       if (!entry.active || entry.id > windowEnd) continue;
+      const entryTool = tools.get(entry.toolId);
+      if (!entryTool || !isToolEligible(entryTool, callGen)) continue;
 
       if (decision?.type === 'outcome' && !entry.observe) continue;
       if (!draft && tracing) {
@@ -742,7 +837,7 @@ export function bootstrapFramework(
           target,
           viewId,
           viewUrl,
-          tool.toolId
+          entryTool.toolId
         );
       }
       const discarded =
@@ -752,7 +847,7 @@ export function bootstrapFramework(
       const stepStart = intrinsics.DateNow();
       // Keep request fields at the same snapshot depth as decision payload
       // fields. The tool restores event.request after crossing the bridge.
-      const reply = invokeTool(tool.toolId, ToolOp.InterceptorCall, {
+      const reply = invokeTool(entryTool.toolId, ToolOp.InterceptorCall, {
         handlerId: entry.id,
         kind,
         event: splitRequest ? { ...current, request: undefined } : current,
@@ -768,8 +863,11 @@ export function bootstrapFramework(
       });
       const stepDur = Math.max(0, intrinsics.DateNow() - stepStart);
       if (reply.detached) {
-        ledger.finalizeTrace(draft, 'cancelled', undefined, 'Tool detached');
-        return undefined;
+        if (!hasEligibleTool(callGen)) {
+          ledger.finalizeTrace(draft, 'cancelled', undefined, 'Tool detached');
+          return undefined;
+        }
+        continue;
       }
       if (entry.observe) {
         if (!reply.ok) {
@@ -811,7 +909,7 @@ export function bootstrapFramework(
         typeof returned.__hsrAsyncCallback === 'number'
       ) {
         if (kind !== InterceptKind.JsbCallback) {
-          dropToolPromises(tool.toolId, [returned.__hsrAsyncCallback]);
+          dropToolPromises(entryTool.toolId, [returned.__hsrAsyncCallback]);
           ledger.recordStep(
             draft,
             entry,
@@ -829,11 +927,12 @@ export function bootstrapFramework(
         const asyncId = nextAsyncId++;
         unarmed.set(asyncId, {
           mode: 'callback',
-          toolId: tool.toolId,
+          toolId: entryTool.toolId,
           handlerId: entry.id,
           cursor: entry,
           original,
           lastHandlerId: windowEnd,
+          callGen,
           event,
           mergedPatch,
           viewId,
@@ -846,6 +945,7 @@ export function bootstrapFramework(
           status: DispatchStatus.Pending,
           asyncId,
           handlerId: entry.id,
+          toolId: entryTool.toolId,
         };
       }
       decision = evaluateDecision(
@@ -860,7 +960,7 @@ export function bootstrapFramework(
       ledger.recordDecisionStep(draft, entry, stepDur, decision);
     }
     if (!draft && tracing) {
-      ledger.recordPassive(kind, event, target, viewId, viewUrl, tool.toolId);
+      recordPassiveEvent(kind, event, target, viewId, viewUrl, callGen);
     } else if (draft && isTracingEnabled()) {
       ledger.finalizeChain(draft, kind, event, mergedPatch, decision);
     }
@@ -869,20 +969,24 @@ export function bootstrapFramework(
       : toProceed(mergedPatch);
   };
 
-  const notifyToolCreated = (tool: ToolRecord, viewId: string): void => {
-    if (!active || !tool.alive || tool.staged || tool.toolId !== activeToolId) {
-      return;
-    }
-    const head = tool.handlersByKind[InterceptKind.ViewCreated];
+  const notifyViewCreated = (viewId: string): void => {
+    if (!active) return;
+    const head = domainHandlersByKind[InterceptKind.ViewCreated];
     const windowEnd = nextHandlerId - 1;
     for (let entry = head.next; entry; entry = entry.next) {
-      if (!active || !tool.alive || tool.toolId !== activeToolId) return;
+      if (!active) return;
       if (!entry.active || entry.id > windowEnd) continue;
+      const entryTool = tools.get(entry.toolId);
+      if (!isToolActive(entryTool)) continue;
       if (!bridge.query(BridgeQuery.ViewAvailable, { viewId })) return;
-      const reply = invokeTool(tool.toolId, ToolOp.InterceptorViewCreated, {
-        handlerId: entry.id,
-        viewId,
-      });
+      const reply = invokeTool(
+        entryTool.toolId,
+        ToolOp.InterceptorViewCreated,
+        {
+          handlerId: entry.id,
+          viewId,
+        }
+      );
       if (!reply.ok && reply.threw) {
         bridge.dispatch(BridgeOp.InterceptorReportError, {
           kind: InterceptKind.ViewCreated,
@@ -892,7 +996,10 @@ export function bootstrapFramework(
     }
   };
 
-  const removeHandlerEntry = (tool: ToolRecord, link: HandlerLink): void => {
+  const removeDomainHandlerEntry = (
+    link: HandlerLink,
+    syncKind = true
+  ): void => {
     const entry = link.next;
     if (!entry) return;
     // An in-flight dispatch can still be positioned on the removed entry.
@@ -907,7 +1014,7 @@ export function bootstrapFramework(
     bridge.dispatch(BridgeOp.InterceptorCancelHandlerPending, {
       handlerId: entry.id,
     });
-    if (!tool.staged && tool.toolId === activeToolId) {
+    if (syncKind) {
       syncKindActive(entry.kind);
     }
   };
@@ -916,6 +1023,7 @@ export function bootstrapFramework(
     const tool = tools.get(toolId);
     if (!tool) return;
     tool.alive = false;
+    tool.stagedHandlers.length = 0;
     tool.stagedTasks.length = 0;
     tool.watchedViews.clear();
     tool.listeningViews.clear();
@@ -931,9 +1039,16 @@ export function bootstrapFramework(
     });
     tool.timers.clear();
 
-    // Remove all handlers, revoke tokens, and cancel pending interceptors.
-    for (const head of tool.handlersByKind) {
-      while (head.next) removeHandlerEntry(tool, head);
+    // Remove only this Tool's handlers from the shared domain handler lists.
+    for (const head of domainHandlersByKind) {
+      let link = head;
+      while (link.next) {
+        if (link.next.toolId === toolId) {
+          removeDomainHandlerEntry(link, false);
+        } else {
+          link = link.next;
+        }
+      }
     }
 
     // Drop any pending records belonging to this Tool.
@@ -956,29 +1071,29 @@ export function bootstrapFramework(
       cancelPendingTrace(unarmed.get(dropUnarmedIds[i]), 'Tool deactivated');
       unarmed.delete(dropUnarmedIds[i]);
     }
-    if (activeToolId === toolId) {
-      activeToolId = 0;
+    if (activeToolsByNamespace.get(tool.namespace) === toolId) {
+      activeToolsByNamespace.delete(tool.namespace);
+    }
+    if (latestActiveToolId === toolId) {
+      latestActiveToolId = 0;
+      latestActiveToolId = resolveActiveToolId();
     }
     syncAllKinds();
   };
 
-  const makeToolRecord = (toolId: number): ToolRecord => {
-    const handlersByKind: HandlerLink[] = [];
-    for (let i = 0; i < InterceptKindNames.length; i++) {
-      handlersByKind.push({});
-    }
-    return {
-      toolId,
-      staged: true,
-      alive: true,
-      handlersByKind,
-      stagedTasks: [],
-      timers: new intrinsics.Map(),
-      watchedViews: new intrinsics.Set(),
-      listeningViews: new intrinsics.Set(),
-      listeningHostScriptNativeModules: false,
-    };
-  };
+  const makeToolRecord = (toolId: number, namespace: string): ToolRecord => ({
+    toolId,
+    namespace,
+    commitGen: 0,
+    staged: true,
+    alive: true,
+    stagedHandlers: [],
+    stagedTasks: [],
+    timers: new intrinsics.Map(),
+    watchedViews: new intrinsics.Set(),
+    listeningViews: new intrinsics.Set(),
+    listeningHostScriptNativeModules: false,
+  });
 
   const runOrStage = (tool: ToolRecord, fn: () => void): void => {
     if (tool.staged) {
@@ -993,24 +1108,26 @@ export function bootstrapFramework(
     event: Record<string, unknown>,
     viewId: string,
     viewUrl: string,
-    passiveOnly = false
+    passiveOnly = false,
+    callGen?: number
   ): DispatchOutcome | undefined => {
     if (!active) return undefined;
     if (viewId && viewUrl) {
       const rec = liveViews.get(viewId);
       if (rec) rec.url = viewUrl;
     }
+    const gen = typeof callGen === 'number' && callGen > 0 ? callGen : 0;
     if (passiveOnly) {
       const target = (hasRequest(kind) ? event.request : event) as Record<
         string,
         unknown
       >;
-      recordPassiveEvent(kind, event, target, viewId, viewUrl);
+      recordPassiveEvent(kind, event, target, viewId, viewUrl, gen);
       return undefined;
     }
     dispatching = true;
     try {
-      return dispatchChain(kind, event, {}, viewId, viewUrl);
+      return dispatchChain(kind, event, {}, viewId, viewUrl, gen);
     } finally {
       dispatching = false;
     }
@@ -1021,7 +1138,10 @@ export function bootstrapFramework(
     if (type === BridgeEvent.ToolAttach) {
       const toolId = typeof payload.toolId === 'number' ? payload.toolId : 0;
       if (toolId > 0) {
-        tools.set(toolId, makeToolRecord(toolId));
+        tools.set(
+          toolId,
+          makeToolRecord(toolId, normalizeNamespace(payload.namespace))
+        );
       }
       return;
     }
@@ -1029,11 +1149,23 @@ export function bootstrapFramework(
       const toolId = typeof payload.toolId === 'number' ? payload.toolId : 0;
       const tool = tools.get(toolId);
       if (!tool || !tool.alive) return;
-      if (activeToolId !== 0 && activeToolId !== toolId) {
-        deactivateTool(activeToolId);
+      const prevToolId = activeToolsByNamespace.get(tool.namespace) ?? 0;
+      if (prevToolId !== 0 && prevToolId !== toolId) {
+        deactivateTool(prevToolId);
       }
-      activeToolId = toolId;
+      activeToolsByNamespace.set(tool.namespace, toolId);
+      latestActiveToolId = toolId;
+      tool.commitGen =
+        typeof payload.generation === 'number' ? payload.generation : 0;
       tool.staged = false;
+      const stagedHandlers = intrinsics.ArraySlice(tool.stagedHandlers);
+      tool.stagedHandlers.length = 0;
+      for (let i = 0; i < stagedHandlers.length; i++) {
+        const rec = stagedHandlers[i];
+        if (!rec.disposed && rec.entry.active) {
+          insertDomainHandler(rec.entry);
+        }
+      }
       syncAllKinds();
       const tasks = intrinsics.ArraySlice(tool.stagedTasks);
       tool.stagedTasks.length = 0;
@@ -1061,10 +1193,7 @@ export function bootstrapFramework(
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
       if (!viewId) return;
       ensureLiveView(viewId);
-      const activeTool = tools.get(activeToolId);
-      if (activeTool) {
-        notifyToolCreated(activeTool, viewId);
-      }
+      notifyViewCreated(viewId);
       return;
     }
     if (type === BridgeEvent.ViewLifecycle) {
@@ -1081,54 +1210,44 @@ export function bootstrapFramework(
         message,
         timestamp: intrinsics.DateNow(),
       });
-      const activeTool = tools.get(activeToolId);
-      if (
-        activeTool &&
-        activeTool.alive &&
-        !activeTool.staged &&
-        activeTool.listeningViews.has(viewId)
-      ) {
-        invokeTool(activeTool.toolId, ToolOp.ViewLifecycle, {
-          viewId,
-          name,
-          code,
-          message,
-        });
-      }
+      forEachActiveTool((t) => {
+        if (t.listeningViews.has(viewId)) {
+          invokeTool(t.toolId, ToolOp.ViewLifecycle, {
+            viewId,
+            name,
+            code,
+            message,
+          });
+        }
+      });
       return;
     }
     if (type === BridgeEvent.ViewDestroyed) {
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
       if (!viewId) return;
       recordDestroyedView(viewId);
-      const activeTool = tools.get(activeToolId);
-      if (activeTool && activeTool.alive && !activeTool.staged) {
-        if (activeTool.watchedViews.has(viewId)) {
-          activeTool.watchedViews.delete(viewId);
-          activeTool.listeningViews.delete(viewId);
-          invokeTool(activeTool.toolId, ToolOp.ViewDestroyed, { viewId });
+      forEachActiveTool((t) => {
+        if (t.watchedViews.has(viewId)) {
+          t.watchedViews.delete(viewId);
+          t.listeningViews.delete(viewId);
+          invokeTool(t.toolId, ToolOp.ViewDestroyed, { viewId });
         }
-      }
+      });
       return;
     }
     if (
       type ===
       BridgeEvent.PlatformPrefix + ToolOp.HostScriptNativeModulesEvent
     ) {
-      const activeTool = tools.get(activeToolId);
-      if (
-        !activeTool ||
-        !activeTool.alive ||
-        activeTool.staged ||
-        !activeTool.listeningHostScriptNativeModules
-      ) {
-        return;
-      }
       const rawJson =
         typeof payload.payloadJson === 'string' ? payload.payloadJson : '';
       if (rawJson) {
-        invokeTool(activeTool.toolId, ToolOp.HostScriptNativeModulesEvent, {
-          payloadJson: rawJson,
+        forEachActiveTool((t) => {
+          if (t.listeningHostScriptNativeModules) {
+            invokeTool(t.toolId, ToolOp.HostScriptNativeModulesEvent, {
+              payloadJson: rawJson,
+            });
+          }
         });
       }
       return;
@@ -1223,7 +1342,13 @@ export function bootstrapFramework(
       runOrStage(tool, () => {
         bridge.dispatch(
           BridgeOp.ThreadEval,
-          { domain: targetDomain, source, url, toolId },
+          {
+            domain: targetDomain,
+            source,
+            url,
+            toolId,
+            namespace: tool.namespace,
+          },
           (error, result) => {
             if (!active || !tool.alive) return;
             invokeTool(toolId, ToolOp.AsyncResolve, { cbId, error, result });
@@ -1400,6 +1525,7 @@ export function bootstrapFramework(
         observe: payload.observe === true,
         priority: typeof payload.priority === 'number' ? payload.priority : 0,
         toolId,
+        namespace: tool.namespace,
         kind,
         active: true,
         tokenId: 0,
@@ -1408,22 +1534,31 @@ export function bootstrapFramework(
           typeof payload.handlerName === 'string' ? payload.handlerName : '',
         registeredAt: intrinsics.DateNow(),
       };
-      // Insert after existing peers so equal priorities keep registration order.
-      let link = tool.handlersByKind[kind];
-      while (link.next && link.next.priority <= entry.priority)
-        link = link.next;
-      entry.next = link.next;
-      link.next = entry;
-      if (!tool.staged && toolId === activeToolId) {
+      if (tool.staged) {
+        tool.stagedHandlers.push({ entry, disposed: false });
+      } else if (isToolActive(tool)) {
+        insertDomainHandler(entry);
         syncKindActive(kind);
+      } else {
+        entry.active = false;
       }
       return entry.id;
     }
     if (method === FrameworkMethod.InterceptorDispose) {
       const handlerId =
         typeof payload.handlerId === 'number' ? payload.handlerId : 0;
-      const link = findHandlerLink(tool, handlerId);
-      if (link) removeHandlerEntry(tool, link);
+      if (tool.staged) {
+        for (let i = 0; i < tool.stagedHandlers.length; i++) {
+          if (tool.stagedHandlers[i].entry.id === handlerId) {
+            tool.stagedHandlers[i].disposed = true;
+            tool.stagedHandlers[i].entry.active = false;
+            break;
+          }
+        }
+        return undefined;
+      }
+      const link = findDomainHandlerLink(toolId, handlerId);
+      if (link) removeDomainHandlerEntry(link);
       return undefined;
     }
     if (method === FrameworkMethod.InterceptorReportError) {
@@ -1500,6 +1635,7 @@ export function bootstrapFramework(
               state.mergedPatch,
               state.viewId,
               state.viewUrl,
+              state.callGen,
               state,
               evaluated
             );
@@ -1550,6 +1686,7 @@ export function bootstrapFramework(
               bridge.dispatch(BridgeOp.InterceptorRebindPending, {
                 pendingId,
                 handlerId: nextState.handlerId,
+                toolId: nextState.toolId,
               });
               const armReply = invokeTool(
                 nextState.toolId,
@@ -1806,7 +1943,8 @@ export function bootstrapFramework(
       return ledger.inspect(
         typeof payload.kind === 'string' ? payload.kind : 'scripts',
         intrinsics.isPlainObject(payload.options) ? payload.options : {},
-        payload.entryId
+        payload.entryId,
+        toolId
       );
     }
     if (method === FrameworkMethod.FrameworkDebugSetTracing) {
@@ -1915,7 +2053,171 @@ export function bootstrapFramework(
     );
   };
 
-  bridge.setCallbacks(onIntercept, onEvent, onToolCall);
+  const dispatchRealm = (
+    op: string,
+    payload: Record<string, unknown>
+  ): RealmOpResult =>
+    (bridge.dispatch(op, payload) as RealmOpResult | undefined) ?? {
+      ok: false,
+      toolId: 0,
+      error: ErrorCode.InvalidState,
+    };
+
+  const replaceRealm = (
+    ns: string,
+    id: number,
+    source: string,
+    url: string,
+    bootstrap?: string
+  ): ControlResult => {
+    const prev = activeToolsByNamespace.get(ns) ?? 0;
+    const created = dispatchRealm(BridgeOp.RealmCreate, {
+      toolId: id,
+      namespace: ns,
+    });
+    if (!created.ok) return created;
+    const tid = created.toolId;
+    let scriptOpen = false;
+    const abort = (res: RealmOpResult): ControlResult => {
+      if (!res.shutdown) {
+        dispatchRealm(BridgeOp.RealmDestroy, { toolId: tid });
+        if (scriptOpen && active) {
+          ledger.endScript({
+            toolId: tid,
+            committed: false,
+            status: 'failed',
+            error: res.error ?? '',
+          });
+        }
+      }
+      return res;
+    };
+    if (bootstrap) {
+      ledger.beginScript({
+        op: 'bootstrap',
+        namespace: ns,
+        toolId: tid,
+        prevToolId: prev,
+        url: 'host-script-bootstrap.js',
+        source: bootstrap,
+      });
+      scriptOpen = true;
+      const boot = dispatchRealm(BridgeOp.RealmEval, {
+        toolId: tid,
+        source: bootstrap,
+        url: 'host-script-bootstrap.js',
+        mode: RealmEvalMode.Synchronous,
+      });
+      if (!boot.ok) return abort(boot);
+      if (url) {
+        if (active) {
+          ledger.endScript({
+            toolId: tid,
+            committed: false,
+            status: 'ok',
+            error: '',
+          });
+        }
+        scriptOpen = false;
+      }
+    }
+    if (url) {
+      ledger.beginScript({
+        op: 'loadScript',
+        namespace: ns,
+        toolId: tid,
+        prevToolId: prev,
+        url,
+        source,
+      });
+      scriptOpen = true;
+      const loaded = dispatchRealm(BridgeOp.RealmEval, {
+        toolId: tid,
+        source,
+        url,
+        mode: RealmEvalMode.Ignored,
+      });
+      if (!loaded.ok) return abort(loaded);
+    }
+    const committed = dispatchRealm(BridgeOp.RealmCommit, {
+      toolId: tid,
+      prevToolId: prev,
+      namespace: ns,
+    });
+    if (!committed.ok) return abort(committed);
+    if (scriptOpen && active) {
+      ledger.endScript({
+        toolId: tid,
+        committed: true,
+        status: 'ok',
+        error: '',
+      });
+    }
+    if (prev && prev !== tid) {
+      dispatchRealm(BridgeOp.RealmDestroy, { toolId: prev });
+    }
+    return { ok: true, toolId: tid };
+  };
+
+  const ensureRealm = (ns: string, bootstrap?: string): ControlResult => {
+    const cur = activeToolsByNamespace.get(ns) ?? 0;
+    return isToolActive(tools.get(cur))
+      ? { ok: true, toolId: cur }
+      : replaceRealm(ns, 0, '', '', bootstrap);
+  };
+
+  const onControl = (req: ControlRequest): ControlResult => {
+    if (!active) return { ok: false, error: ErrorCode.InvalidState };
+    const ns = normalizeNamespace(req.namespace);
+    if (req.op === 'ensure') return ensureRealm(ns, req.bootstrap);
+    if (req.op === 'replace') {
+      return replaceRealm(ns, req.id, req.source, req.url, req.bootstrap);
+    }
+    if (req.op === 'evaluate' || req.op === 'runOnThread') {
+      let cur = activeToolsByNamespace.get(ns) ?? 0;
+      const activeCur = isToolActive(tools.get(cur)) ? cur : 0;
+      if (req.id) {
+        if (activeCur !== req.id) {
+          return {
+            ok: false,
+            toolId: activeCur,
+            error: ErrorCode.TargetRuntimeDetached,
+          };
+        }
+        cur = activeCur;
+      } else {
+        const ensured = ensureRealm(ns, req.bootstrap);
+        if (!ensured.ok) return ensured;
+        cur = ensured.toolId ?? 0;
+      }
+      ledger.beginScript({
+        op: req.op,
+        namespace: ns,
+        toolId: cur,
+        prevToolId: cur,
+        url: req.url,
+        source: req.source,
+      });
+      const evaluated = dispatchRealm(BridgeOp.RealmEval, {
+        toolId: cur,
+        source: req.source,
+        url: req.url,
+        mode: RealmEvalMode.JSON,
+      });
+      if (active && !evaluated.shutdown) {
+        ledger.endScript({
+          toolId: cur,
+          committed: true,
+          status: evaluated.ok ? 'ok' : 'failed',
+          error: evaluated.error ?? '',
+        });
+      }
+      return evaluated;
+    }
+    return { ok: false, error: ErrorCode.InvalidArgument };
+  };
+
+  bridge.setCallbacks(onIntercept, onEvent, onToolCall, onControl);
 
   return {
     teardown() {
@@ -1927,6 +2229,7 @@ export function bootstrapFramework(
         deactivateTool(toolIds[i]);
       }
       tools.clear();
+      activeToolsByNamespace.clear();
       unarmed.clear();
       armed.clear();
       liveViews.clear();

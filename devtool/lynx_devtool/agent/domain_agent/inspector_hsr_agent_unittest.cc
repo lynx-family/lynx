@@ -341,6 +341,91 @@ TEST_F(InspectorHSRAgentTest, ParsesEvaluateDebugFlagAndRejectsNonBoolean) {
   EXPECT_EQ(facade_.calls, calls);
 }
 
+TEST_F(InspectorHSRAgentTest,
+       NormalizesFixedNamespacesAndRejectsNonStringNamespace) {
+  facade_.handler = [](auto callback) {
+    callback(Parse(R"({"valueType":"undefined"})"), "");
+  };
+
+  EXPECT_TRUE(Dispatch("HSR.evaluate", Parse(R"({"expression":"1"})"))
+                  .isMember("result"));
+  EXPECT_EQ(facade_.last_request.ns, "default");
+
+  for (const auto& entry :
+       {std::make_pair(std::string("default"), "default"),
+        std::make_pair(std::string("agent-lynx"), "agent-lynx"),
+        std::make_pair(std::string(""), "default"),
+        std::make_pair(std::string("custom"), "default"),
+        std::make_pair(std::string("AGENT-LYNX"), "default"),
+        std::make_pair(std::string("agent-lynx/sub"), "default"),
+        std::make_pair(std::string("agent-lynx\0extra", 16), "default")}) {
+    auto eval_params = Parse(R"({"expression":"1"})");
+    eval_params["namespace"] = entry.first;
+    EXPECT_TRUE(Dispatch("HSR.evaluate", eval_params).isMember("result"));
+    EXPECT_EQ(facade_.last_request.ns, entry.second);
+  }
+
+  facade_.handler = [](auto callback) {
+    callback(Json::Value(Json::objectValue), "");
+  };
+  EXPECT_TRUE(Dispatch("HSR.loadScript",
+                       Parse(R"({"source":{"type":"inline","script":"1"}})"))
+                  .isMember("result"));
+  EXPECT_EQ(facade_.last_request.ns, "default");
+
+  for (const auto& entry : {std::make_pair("agent-lynx", "agent-lynx"),
+                            std::make_pair("default", "default"),
+                            std::make_pair("custom-tool", "default"),
+                            std::make_pair("", "default")}) {
+    auto load_params = Parse(R"({"source":{"type":"inline","script":"1"}})");
+    load_params["namespace"] = entry.first;
+    EXPECT_TRUE(Dispatch("HSR.loadScript", load_params).isMember("result"));
+    EXPECT_EQ(facade_.last_request.ns, entry.second);
+
+    auto schema_params = Parse(R"({"target":"script","script":"1"})");
+    schema_params["namespace"] = entry.first;
+    bool completed = false;
+    facade_.LoadHSRScriptFromSchema(schema_params,
+                                    [&completed](const auto&, const auto& err) {
+                                      completed = true;
+                                      EXPECT_TRUE(err.empty());
+                                    });
+    EXPECT_TRUE(completed);
+    EXPECT_EQ(facade_.last_request.ns, entry.second);
+  }
+
+  const auto calls = facade_.calls;
+  for (const auto* invalid_eval : {R"({"expression":"1","namespace":123})",
+                                   R"({"expression":"1","namespace":true})",
+                                   R"({"expression":"1","namespace":null})",
+                                   R"({"expression":"1","namespace":{}})",
+                                   R"({"expression":"1","namespace":[]})"}) {
+    ExpectError(Dispatch("HSR.evaluate", Parse(invalid_eval)),
+                CDPErrorCode::InvalidParams);
+  }
+  for (const auto* invalid_load :
+       {R"({"namespace":1,"source":{"type":"inline","script":""}})",
+        R"({"namespace":false,"source":{"type":"inline","script":""}})",
+        R"({"namespace":null,"source":{"type":"inline","script":""}})",
+        R"({"namespace":{},"source":{"type":"inline","script":""}})"}) {
+    ExpectError(Dispatch("HSR.loadScript", Parse(invalid_load)),
+                CDPErrorCode::InvalidParams);
+  }
+  for (const auto* invalid_schema :
+       {R"({"target":"script","script":"1","namespace":42})",
+        R"({"target":"script","script":"1","namespace":true})",
+        R"({"target":"script","script":"1","namespace":null})"}) {
+    bool completed = false;
+    facade_.LoadHSRScriptFromSchema(
+        Parse(invalid_schema), [&completed](const auto&, const auto& err) {
+          completed = true;
+          EXPECT_EQ(err, "Expected string namespace");
+        });
+    EXPECT_TRUE(completed);
+  }
+  EXPECT_EQ(facade_.calls, calls);
+}
+
 TEST_F(InspectorHSRAgentTest, RejectsInvalidLoadSourcesBeforeCallingRuntime) {
   for (
       const auto* params :

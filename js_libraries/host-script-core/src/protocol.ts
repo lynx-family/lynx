@@ -49,6 +49,13 @@ export const ErrorCode = {
   HsrDebugDisabled: 'HSR_DEBUG_DISABLED',
   AsyncResultUnsupported: 'ASYNC_RESULT_UNSUPPORTED',
   JavaScriptCallFailed: 'JAVASCRIPT_CALL_FAILED',
+  TargetRuntimeDetached: 'TARGET_RUNTIME_DETACHED',
+} as const;
+
+export const RealmEvalMode = {
+  JSON: 0,
+  Synchronous: 1,
+  Ignored: 2,
 } as const;
 
 export const BridgeQuery = {
@@ -64,6 +71,10 @@ export const BridgeQuery = {
 export const BridgeOp = {
   RuntimePost: 'runtime.post',
   ToolInvoke: 'tool.invoke',
+  RealmCreate: 'realm.create',
+  RealmEval: 'realm.eval',
+  RealmCommit: 'realm.commit',
+  RealmDestroy: 'realm.destroy',
   ViewPrefix: 'view.',
   PlatformPrefix: 'platform.',
   ViewsReportError: 'views.reportError',
@@ -152,7 +163,28 @@ export interface DispatchOutcome {
   tokenId?: number;
   asyncId?: number;
   handlerId?: number;
+  toolId?: number;
   message?: string;
+}
+
+export interface ControlRequest {
+  op: string;
+  id: number;
+  source: string;
+  url: string;
+  namespace?: string;
+  bootstrap?: string;
+}
+
+export interface ControlResult {
+  ok: boolean;
+  toolId?: number;
+  shutdown?: boolean;
+  error?: string;
+}
+
+export interface RealmOpResult extends ControlResult {
+  toolId: number;
 }
 
 export interface HsrNativeBridge {
@@ -170,13 +202,15 @@ export interface HsrNativeBridge {
           event: Record<string, unknown>,
           viewId: string,
           viewUrl: string,
-          passiveOnly?: boolean
+          passiveOnly?: boolean,
+          callGen?: number
         ) => DispatchOutcome | undefined)
       | null,
     onEvent: ((type: string, payload: Record<string, unknown>) => void) | null,
     onToolCall?:
       | ((toolId: number, method: string, payload: unknown) => unknown)
-      | null
+      | null,
+    onControl?: ((req: ControlRequest) => ControlResult) | null
   ): void;
 }
 

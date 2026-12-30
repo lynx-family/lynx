@@ -9,6 +9,10 @@ parameters:
     default: bts
     enum: [bts, mts, ui]
     description: 'Host Script control context: bts (default), mts, or ui. These are independent process contexts, not page contexts.'
+  - name: namespace
+    type: string
+    optional: true
+    description: 'Tool Realm namespace within the selected control context: default or agent-lynx. Omitted or unrecognized strings normalize to default.'
   - name: debug
     type: boolean
     optional: true
@@ -24,11 +28,11 @@ returns:
 notes:
   - Uses the global CDP channel (session -1), not the page Runtime.evaluate method.
   - Android requires the debugMode engine and an enabled debugging lifecycle. Ordinary engines report HSR_DEBUG_LIBRARY_REQUIRED; other platforms retain their default runtime-not-connected response.
-  - Source must be valid UTF-8 and at most 16 MiB. Evaluation in the context being replaced fails with RUNTIME_LOADING; evaluation in the other two contexts continues. While a resource is still being fetched, evaluation can use the previous target context.
+  - Source must be valid UTF-8 and at most 16 MiB. Evaluation in the namespace being replaced fails with RUNTIME_LOADING; evaluation in the sibling namespace and in the other two contexts continues. While a resource is still being fetched, evaluation can use the previous target context.
   - The execution boundary must return the synchronous evaluation value. JavaScript exceptions, Promise values, and non-serializable values are execution errors, not successful empty results.
   - Evaluation may mutate state and does not roll back side effects. It does not expose lexical variables inside previously executed functions.
   - Store asynchronous progress on the script global object and evaluate it again, or publish HSR.messageReceived through the native facade. Events do not complete this request. There is no probe-specific command language.
-  - Missing or non-string expression values return InvalidParams (-32602).
+  - Missing or non-string expression values, or non-string namespace values, return InvalidParams (-32602).
   - Runtime failures and abandoned callbacks return ServerError (-32000); malformed completion results return InternalError (-32603).
   - The original CDP id identifies the single terminal response. Client timeout does not cancel execution.
 examples:

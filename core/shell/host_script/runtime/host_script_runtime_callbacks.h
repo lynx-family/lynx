@@ -31,7 +31,7 @@ struct HostScriptRuntimeCallbacks {
                                  runtime::js::Value&);
 };
 
-constexpr uint32_t kHostScriptRuntimeAbiVersion = 13;
+constexpr uint32_t kHostScriptRuntimeAbiVersion = 14;
 // Engine-owned executor allocation isolates replay/recorder field differences.
 // Shared inline types still require matching build features.
 constexpr uint32_t kHostScriptExecutorFeatures =

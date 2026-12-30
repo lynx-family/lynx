@@ -28,6 +28,9 @@ struct HSRScriptRequest {
   Thread thread = Thread::kBTS;
   // Optional HSR.evaluate flag to omit diagnostic queries from script history.
   bool debug = false;
+  // Tool Realm namespace within the selected thread ("default" or
+  // "agent-lynx").
+  std::string ns = "default";
 };
 
 bool ParseHSRLoadScript(const Json::Value& params, HSRScriptRequest& request,

@@ -3400,8 +3400,20 @@ TEST_F(HostScriptInterceptorTest,
 TEST_F(HostScriptInterceptorTest,
        ControlCallbackRealmOpsAndMultiToolGenerations) {
   Install(Interceptor::Domain::kBTS, {}, task_runner_);
-  EXPECT_FALSE(provider_->HasControl());
-  EXPECT_FALSE(provider_->RunControl("replace", 1, "", "").ok);
+  EXPECT_TRUE(provider_->HasControl());
+  int unexpected_realm_ops = 0;
+  provider_->SetRealmHandler([&](const std::string&, uint64_t id, uint64_t,
+                                 const std::string&, const std::string&,
+                                 const std::string&, int) {
+    ++unexpected_realm_ops;
+    return HostScriptBridge::RealmResult{true, {}, {}, id};
+  });
+  auto stale_eval = provider_->RunControl("evaluate", 99, "1+1", "stale.js",
+                                          "boot()", "agent-lynx");
+  EXPECT_FALSE(stale_eval.ok);
+  EXPECT_EQ(stale_eval.error, "TARGET_RUNTIME_DETACHED");
+  EXPECT_EQ(stale_eval.tool_id, 0u);
+  EXPECT_EQ(unexpected_realm_ops, 0);
   EXPECT_EQ(provider_->Generation(), 1u);
   EXPECT_TRUE(provider_->MatchesGeneration(1));
   EXPECT_FALSE(provider_->MatchesGeneration(0));

@@ -1995,6 +1995,185 @@ TEST_F(ProcessRuntimeTest, DualNamespaceControlLifecycleIsolationAndGuards) {
             "[\"ok\",\"loaded\"]");
 }
 
+TEST_F(ProcessRuntimeTest,
+       FrameworkDualNamespacesComposeInterceptorsEventsThreadsAndLedger) {
+  auto& platform_registry = HostScriptPlatformRegistry::GetInstance();
+  platform_registry.SetUIRunner(platform_->GetTaskRunner());
+  struct ResetPlatformRunner {
+    ~ResetPlatformRunner() {
+      HostScriptPlatformRegistry::GetInstance().SetUIRunner(nullptr);
+    }
+  } reset_platform_runner;
+
+  InitializeWithInterceptor();
+
+  auto load_ns = [&](const std::string& src, Domain d, const std::string& ns) {
+    auto res = std::make_shared<Results>();
+    runtime_.LoadScript(src, "entry-" + ns + ".js", Collect(res), d, {}, ns);
+    EXPECT_TRUE(res->WaitFor(1));
+    return res->Values().front();
+  };
+  auto eval_ns = [&](Domain d, const std::string& src, const std::string& ns,
+                     bool debug = false) {
+    auto res = std::make_shared<Results>();
+    runtime_.Evaluate(d, src, "eval-" + ns + ".js", Collect(res), debug, {},
+                      ns);
+    EXPECT_TRUE(res->WaitFor(1));
+    auto r = res->Values().front();
+    EXPECT_TRUE(r.success) << r.error;
+    return r.value_json;
+  };
+
+  // Load both namespaces on BTS: test priority-ordered chain composition across
+  // namespaces, native module event fan-out, view.created fan-out, cross-thread
+  // runOnUIThread namespace isolation, and in-flight JSB callGen filtering.
+  ASSERT_TRUE(load_ns(R"(
+    globalThis.nsTag = 'default-v1';
+    globalThis.viewsSeen = [];
+    globalThis.modEvents = [];
+    interceptor.on('view.created', v => viewsSeen.push(v.viewId));
+    hostScriptNativeModules.get('Bus').on('ping', p => modEvents.push(p.n));
+    interceptor.on('jsb.call', function defCall(e, c) {
+      return c.next({ args: [e.args[0] + '+def1'] });
+    }, { priority: 10 });
+    interceptor.on('jsb.callback', function defCb(e, c) {
+      return c.next({ args: [e.args[0] + '+def1cb'] });
+    });
+  )",
+                      Domain::kBTS, "default")
+                  .success);
+
+  ASSERT_TRUE(load_ns(R"(
+    globalThis.nsTag = 'agent-v1';
+    globalThis.viewsSeen = [];
+    globalThis.modEvents = [];
+    globalThis.uiReply = null;
+    interceptor.on('view.created', v => viewsSeen.push('ag:' + v.viewId));
+    hostScriptNativeModules.get('Bus').on('ping', p => modEvents.push(p.n * 10));
+    interceptor.on('jsb.call', function agentCall(e, c) {
+      return c.proceed({ args: [e.args[0] + '+ag1'] });
+    }, { priority: 20 });
+    interceptor.on('jsb.callback', function agentCb(e, c) {
+      return c.proceed({ args: [e.args[0] + '+ag1cb'] });
+    });
+    runOnUIThread("globalThis.uiSlot = 'agent-ui'; uiSlot").then(v => {
+      globalThis.uiReply = v;
+    });
+  )",
+                      Domain::kBTS, "agent-lynx")
+                  .success);
+
+  // Verify runOnUIThread from agent-lynx ran in UI's lazy agent-lynx realm,
+  // leaving UI's default realm untouched.
+  for (int i = 0; i < 50; ++i) {
+    if (eval_ns(Domain::kBTS, "uiReply", "agent-lynx", true) ==
+        "\"agent-ui\"") {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_EQ(eval_ns(Domain::kBTS, "uiReply", "agent-lynx", true),
+            "\"agent-ui\"");
+  EXPECT_EQ(eval_ns(Domain::kUI, "typeof globalThis.uiSlot", "default", true),
+            "\"undefined\"");
+  EXPECT_EQ(eval_ns(Domain::kUI, "globalThis.uiSlot", "agent-lynx", true),
+            "\"agent-ui\"");
+
+  // Both active namespaces receive view.created and hostScriptNativeModules
+  // events.
+  RegisterView(7, "https://example.com/dual");
+  platform_registry.EmitEvent(
+      "hostScriptNativeModules.event",
+      R"({"module":"Bus","event":"ping","payload":{"n":3}})");
+  Flush();
+  OnRunner(runners_.bts, [] {});
+  EXPECT_EQ(eval_ns(Domain::kBTS, "[viewsSeen, modEvents]", "default", true),
+            "[[\"7\"],[3]]");
+  EXPECT_EQ(eval_ns(Domain::kBTS, "[viewsSeen, modEvents]", "agent-lynx", true),
+            "[[\"ag:7\"],[30]]");
+
+  // Compose jsb.call across both namespaces (priority 10 default -> priority 20
+  // agent-lynx) and capture the pre-reload generation.
+  uint64_t pre_reload_gen = 0;
+  OnRunner(runners_.bts, [&pre_reload_gen] {
+    auto provider = Interceptor::Current({InterceptKind::kCall}, Domain::kBTS);
+    ASSERT_NE(provider, nullptr);
+    pre_reload_gen = provider->Generation();
+    lepus::Value ev(lepus::Dictionary::Create());
+    ev.SetProperty("viewId", lepus::Value("7"));
+    ev.SetProperty("module", lepus::Value("Demo"));
+    ev.SetProperty("method", lepus::Value("fetch"));
+    auto args = lepus::CArray::Create();
+    args->push_back(lepus::Value("in"));
+    ev.SetProperty("args", lepus::Value(args));
+    ev.SetProperty("callbackIndices", lepus::Value(lepus::CArray::Create()));
+    auto res = provider->Dispatch(InterceptKind::kCall, ev);
+    ASSERT_FALSE(res.failed);
+    EXPECT_EQ(res.patch.GetProperty("args").GetProperty(0u).StdString(),
+              "in+def1+ag1");
+  });
+
+  // Reload ONLY default: pre-existing in-flight JSB callbacks at pre_reload_gen
+  // skip the newly loaded default handler while still running surviving
+  // agent-lynx, whereas fresh callbacks run both.
+  ASSERT_TRUE(load_ns(R"(
+    globalThis.nsTag = 'default-v2';
+    interceptor.on('jsb.callback', function defCbV2(e, c) {
+      return c.next({ args: [e.args[0] + '+def2cb'] });
+    }, { priority: -5 });
+  )",
+                      Domain::kBTS, "default")
+                  .success);
+
+  OnRunner(runners_.bts, [pre_reload_gen] {
+    auto provider =
+        Interceptor::Current({InterceptKind::kCallback}, Domain::kBTS);
+    ASSERT_NE(provider, nullptr);
+    ASSERT_TRUE(provider->MatchesGeneration(pre_reload_gen));
+    auto make_cb = [] {
+      lepus::Value ev(lepus::Dictionary::Create());
+      ev.SetProperty("viewId", lepus::Value("7"));
+      ev.SetProperty("module", lepus::Value("Demo"));
+      ev.SetProperty("method", lepus::Value("fetch"));
+      ev.SetProperty("argumentIndex", lepus::Value(0));
+      auto args = lepus::CArray::Create();
+      args->push_back(lepus::Value("cb"));
+      ev.SetProperty("args", lepus::Value(args));
+      return ev;
+    };
+    auto inflight = provider->DispatchForGeneration(InterceptKind::kCallback,
+                                                    make_cb(), pre_reload_gen);
+    ASSERT_FALSE(inflight.failed);
+    EXPECT_EQ(inflight.patch.GetProperty("args").GetProperty(0u).StdString(),
+              "cb+ag1cb");
+
+    auto fresh = provider->DispatchForGeneration(
+        InterceptKind::kCallback, make_cb(), provider->Generation());
+    ASSERT_FALSE(fresh.failed);
+    EXPECT_EQ(fresh.patch.GetProperty("args").GetProperty(0u).StdString(),
+              "cb+def2cb+ag1cb");
+  });
+
+  // Debug ledger records namespace on scripts, scriptSource, interceptors, and
+  // trace steps, and filters scripts/interceptors by namespace.
+  auto ledger_json = eval_ns(Domain::kBTS,
+                             R"(({
+        agentScripts: hsrFramework.debug.scripts({ namespace: 'agent-lynx' }).items.map(s => [s.op, s.namespace, s.committed]),
+        agentInterceptors: hsrFramework.debug.interceptors({ namespace: 'agent-lynx' }).items.map(i => [i.name, i.namespace]),
+        firstTraceSteps: hsrFramework.debug.traces().items[0].steps.map(s => [s.name, s.namespace]),
+        tracesIgnoreNs: hsrFramework.debug.traces({ namespace: 'unknown' }).activeToolId === hsrFramework.debug.traces().activeToolId && hsrFramework.debug.traces({ namespace: 'unknown' }).activeToolId > 0,
+        scriptsUnknownNsToolId: hsrFramework.debug.scripts({ namespace: 'unknown' }).activeToolId,
+      }))",
+                             "default", true);
+  EXPECT_EQ(
+      ledger_json,
+      R"({"agentScripts":[["loadScript","agent-lynx",true]],)"
+      R"("agentInterceptors":[["",)"
+      R"("agent-lynx"],["agentCall","agent-lynx"],["agentCb","agent-lynx"]],)"
+      R"("firstTraceSteps":[["defCall","default"],["agentCall","agent-lynx"]],)"
+      R"("tracesIgnoreNs":true,"scriptsUnknownNsToolId":0})");
+}
+
 }  // namespace
 }  // namespace shell
 }  // namespace lynx
