@@ -453,6 +453,25 @@ resource has decoded or repainted. For image-heavy screenshot checks, pass
 `screenshot({ settleMs })`, use CLI `--screenshot-delay`, or wait for a
 page-level ready signal before capturing.
 
+For a checked RGBA frame, use `const { frame, ready, reason } = await view.waitForFrame({ settleMs: 100 })`.
+Check `ready` for layout, visible bitmap images and presentation. SVG, backgrounds and future updates are excluded.
+
+| API | CLI | Behavior |
+| --- | --- | --- |
+| `timingFlag` | `--timing-flag` | Defaults to Actual FMP. Use `data_ready` for content marked with `__lynx_timing_flag="data_ready"`. |
+| `timingPolicy` | `--timing-policy` | `auto` observes the mark, `required` waits for it, `ignore` skips it. Defaults to `required` with an explicit flag and `auto` otherwise. |
+| `settleMs` | `--settle-ms` | Changed pixels, size or a non-ignored mark restart the window (100 ms by default, 0 disables). Overrides `--screenshot-delay`. |
+| `timeoutMs` | `--timeout` | Defaults to the configured view timeout or 3000 ms. The CLI option also sets the load timeout. |
+| `signal` | SIGINT or SIGTERM | Stop waiting and capture the latest frame. |
+
+Marks belong to the current load, including those received before the call. Reload rejects pending waits.
+Abort, timeout or image failure returns an available frame with `ready: false` and diagnostics in `pending` and `failed`.
+Without a frame, abort and timeout reject with `AbortError` and `TimeoutError`.
+
+`node-lynx render page.bundle --timing-policy auto --timing timing.json --no-debug-router`
+saves the PNG and the view's `getAllTimingInfo()` snapshot in milliseconds, which can span loads.
+The CLI writes partial frames with diagnostics on stderr and exits with code 1.
+
 ## Development
 
 From the repository root:

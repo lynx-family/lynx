@@ -100,6 +100,63 @@ export interface ScreenshotResult {
   devicePixelRatio: number;
 }
 
+/** Readiness checks apply to the current template load only. */
+export interface FrameWaitOptions {
+  /** Exact __lynx_timing_flag name. Defaults to __lynx_timing_actual_fmp. */
+  timingFlag?: string;
+  /** auto observes, required waits, ignore skips the mark. Defaults to required with a flag, otherwise auto. */
+  timingPolicy?: 'auto' | 'required' | 'ignore';
+  /** Stable size and pixels after readiness or a matching mark (100 ms, 0 disables in any policy). */
+  settleMs?: number;
+  /** Wait deadline in ms. Defaults to the configured view timeout or 3000. */
+  timeoutMs?: number;
+  /** Stop this wait and return the latest frame, or reject with AbortError if none exists. */
+  signal?: AbortSignal;
+}
+
+export interface FrameWaitResult {
+  /** Presented RGBA8888 pixels. Check ready before treating this as a final frame. */
+  frame: NativeFrame;
+  frameId: number;
+  layoutSize: ScreenshotResult['layoutSize'];
+  devicePixelRatio: number;
+  timingFlag: string;
+  /** Observations for this load, independent of policy. */
+  timingFlagObserved: boolean;
+  actualFmpObserved: boolean;
+  /** False for timeout, aborted and resourceError. */
+  ready: boolean;
+  reason: FrameReason | 'timeout' | 'aborted' | 'resourceError';
+  /** Unmet checks, including layout, paint, present, image#ID, actualFmp, timingFlag or settle. */
+  pending: string[];
+  /** Visible images that failed to load, identified by image#ID. */
+  failed: string[];
+}
+
+type FrameReason = 'actualFmp' | 'timingFlag' | 'settled' | 'rendered';
+type TimingValues = Partial<Record<string, number>>;
+
+/** Engine timestamps and durations in milliseconds, including fractional ms. */
+export interface LynxTimingInfo {
+  setup_timing: TimingValues;
+  extra_timing: TimingValues;
+  update_timings: Partial<Record<string, TimingValues>>;
+  metrics: TimingValues;
+}
+
+type TrackedFrame = NativeFrame &
+  Pick<FrameWaitResult, 'layoutSize' | 'frameId'>;
+interface FrameStatus {
+  visualId: number;
+  generation: number;
+  frameId: number;
+  actualFmpObserved: boolean;
+  timingFlagObserved: boolean;
+  loadFailed: boolean;
+  pending?: string[];
+  failed?: string[];
+}
+
 export type NativeFrame = {
   width: number;
   height: number;
@@ -134,6 +191,10 @@ type NativeHeadlessLynxView = NativeTemplateLoader & {
   _sendTouchEvent(eventName: string, tag: number): void;
   _setErrorHandler(handler?: NativeErrorHandler): void;
   _waitForFrame(): Promise<void>;
+  _getAllTimingInfo(): string;
+  _frameStatus(timingFlag: string): string;
+  _setFrameListener(listener?: () => void): void;
+  _captureFrame(metadata: true, generation: number): TrackedFrame | undefined;
   _forceFrame(): void;
   _captureFrame(
     metadata?: boolean
@@ -216,6 +277,7 @@ const DEFAULT_WIDTH = 390;
 const DEFAULT_HEIGHT = 844;
 const DEFAULT_DPR = 2;
 const DEFAULT_TIMEOUT_MS = 10000;
+const ACTUAL_FMP = '__lynx_timing_actual_fmp';
 const DEFAULT_SCREENSHOT_SETTLE_MS = 100;
 
 const PNG_SIGNATURE = Buffer.from([
@@ -688,7 +750,9 @@ function selectModuleMethods(options: HeadlessLynxViewOptions) {
 
 export class HeadlessLynxView {
   private readonly native: NativeHeadlessLynxView;
+  private readonly frameChecks = new Set<() => void>();
   private readonly timeoutMs: number;
+  private readonly frameTimeoutMs: number;
   private readonly adaptive: boolean;
   private readonly devicePixelRatio: number;
   private readonly resourceFetcher: ResourceFetcher;
@@ -746,6 +810,7 @@ export class HeadlessLynxView {
     const { bts, mts } = selectModuleMethods(options);
     const binding = loadNodeLynxNativeBinding();
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.frameTimeoutMs = options.timeoutMs ?? 3000;
     this.resourceFetcher = options.resourceFetcher ?? defaultResourceFetcher;
     this.native = new binding.HeadlessLynxViewNative(
       options.resourcesPath ?? defaultResourcesPath(),
@@ -888,9 +953,132 @@ export class HeadlessLynxView {
     return { width: iw, height: ih, data: dst };
   }
 
-  async waitForFrame(timeoutMs = this.timeoutMs): Promise<void> {
+  /** Read the view-level engine snapshot, which can span multiple loads. */
+  getAllTimingInfo(): LynxTimingInfo {
     this.assertAlive();
-    await withTimeout(this.native._waitForFrame(), timeoutMs, 'waitForFrame');
+    return JSON.parse(this.native._getAllTimingInfo());
+  }
+
+  /** Wait for any available frame without capturing it. */
+  waitForFrame(timeoutMs?: number): Promise<void>;
+  /**
+   * Check layout, visible bitmap images and presentation, then return the checked frame.
+   * Timeout or abort returns a partial frame with ready=false. Without a frame the
+   * promise rejects with TimeoutError or AbortError. Reload and destruction reject.
+   */
+  waitForFrame(options: FrameWaitOptions): Promise<FrameWaitResult>;
+  waitForFrame(
+    options?: number | FrameWaitOptions
+  ): Promise<void | FrameWaitResult>;
+  async waitForFrame(
+    options: number | FrameWaitOptions = this.timeoutMs
+  ): Promise<void | FrameWaitResult> {
+    this.assertAlive();
+    if (typeof options === 'number') {
+      return withTimeout(this.native._waitForFrame(), options, 'waitForFrame');
+    }
+    const {
+      timingFlag = ACTUAL_FMP,
+      timingPolicy = options.timingFlag === undefined ? 'auto' : 'required',
+      timeoutMs = this.frameTimeoutMs,
+      signal,
+    } = options;
+    if (typeof timingFlag !== 'string' || !timingFlag.trim()) {
+      throw new TypeError('timingFlag must be a non-empty string');
+    }
+    if (!['auto', 'required', 'ignore'].includes(timingPolicy)) {
+      throw new TypeError('timingPolicy must be auto, required or ignore');
+    }
+    const settleMs = resolveScreenshotSettleMs(options.settleMs);
+    const maxDelay = 2147483647;
+    if (settleMs > maxDelay) throw new RangeError('invalid settleMs');
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > maxDelay) {
+      throw new RangeError('invalid timeoutMs');
+    }
+    const read = (): FrameStatus =>
+      JSON.parse(this.native._frameStatus(timingFlag));
+    const mark = timingFlag === ACTUAL_FMP ? 'actualFmp' : 'timingFlag';
+    return new Promise<FrameWaitResult>((resolve, reject) => {
+      let generation: number | undefined;
+      let candidate: string | undefined;
+      let timer: NodeJS.Timeout | undefined;
+      const deadline = setTimeout(() => check('timeout'), timeoutMs);
+      const cleanup = () => {
+        clearTimeout(deadline);
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+        this.frameChecks.delete(check);
+        if (!this.frameChecks.size && !this.destroyed) {
+          this.native._setFrameListener();
+        }
+      };
+      const abort = () => check('aborted');
+      const check = (stop?: 'timeout' | 'aborted') => {
+        try {
+          this.assertAlive();
+          const state = read();
+          generation ??= state.generation;
+          if (state.generation !== generation)
+            throw new Error('Template load superseded');
+          if (state.loadFailed) throw new Error('Template load failed');
+          const { frameId, pending = [], failed = [] } = state;
+          const matched = timingPolicy !== 'ignore' && state.timingFlagObserved;
+          if (timingPolicy === 'required' && !matched) pending.push(mark);
+          if (settleMs > 0 && !pending.length && !failed.length) {
+            const key = `${state.visualId}:${matched}`;
+            if (!stop && candidate !== key) {
+              clearTimeout(timer);
+              candidate = key;
+              timer = setTimeout(() => {
+                timer = undefined;
+                check();
+              }, settleMs);
+            }
+            if (timer || candidate !== key) pending.push('settle');
+          }
+          if (pending.length && !stop) return;
+          const snapshot = this.native._captureFrame(true, generation);
+          if (!snapshot) {
+            if (!stop) return;
+            const name = stop === 'aborted' ? 'AbortError' : 'TimeoutError';
+            throw new DOMException('No frame available', name);
+          }
+          // Retry a racing present, or keep its pixels and ID at the deadline.
+          const { layoutSize, frameId: captured, ...frame } = snapshot;
+          if (captured !== frameId) {
+            if (!stop) return;
+            if (!pending.length) pending.push('present');
+          }
+          const success = matched ? mark : settleMs ? 'settled' : 'rendered';
+          cleanup();
+          resolve({
+            frame,
+            frameId: captured,
+            layoutSize,
+            devicePixelRatio: this.devicePixelRatio,
+            ready: !stop && !failed.length,
+            reason: stop ?? (failed.length ? 'resourceError' : success),
+            pending,
+            failed,
+            timingFlag,
+            timingFlagObserved: state.timingFlagObserved,
+            actualFmpObserved: state.actualFmpObserved,
+          });
+        } catch (error) {
+          cleanup();
+          reject(error);
+        }
+      };
+      if (signal?.aborted) return abort();
+      signal?.addEventListener('abort', abort, { once: true });
+      this.frameChecks.add(check);
+      if (this.frameChecks.size === 1) {
+        this.native._setFrameListener(() => {
+          for (const notify of this.frameChecks) notify();
+        });
+      }
+      check();
+    });
   }
 
   async flushFrame(settleMs = DEFAULT_SCREENSHOT_SETTLE_MS): Promise<void> {
@@ -942,6 +1130,7 @@ export class HeadlessLynxView {
       return;
     }
     this.destroyed = true;
+    for (const check of this.frameChecks) check();
     this.native._destroy();
   }
 

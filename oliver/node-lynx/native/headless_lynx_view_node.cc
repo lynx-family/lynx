@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -22,10 +23,13 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include "clay/lynx_adaptor/ui_delegate_clay.h"
+#include "clay/net/url/url_helper.h"
+#include "clay/ui/component/base_image_view.h"
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/view_context.h"
 #include "platform/embedder/lynx_devtool/devtool_env_embedder.h"
@@ -55,12 +59,15 @@
 
 #include "base/include/debug/lynx_error.h"
 #include "base/include/fml/message_loop.h"
+#include "base/include/timer/time_utils.h"
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/build/gen/lynx_sub_error_code.h"
 #include "core/public/lynx_runtime_proxy.h"
 #include "core/renderer/starlight/style/default_layout_style.h"
 #include "core/renderer/ui_wrapper/layout/layout_context_data.h"
 #include "core/runtime/lepus/json_parser.h"
+#include "core/services/timing_handler/timing_constants.h"
+#include "core/services/timing_handler/timing_constants_deprecated.h"
 #include "oliver/node-lynx/native/headless_event_simulation_proxy.h"
 #include "oliver/node-lynx/native/headless_native_module_bridge.h"
 #include "oliver/node-lynx/native/host_module_view.h"
@@ -1114,6 +1121,15 @@ struct ViewState {
   bool destroyed = false;
   bool window_closed = false;
   bool has_frame = false;
+  uint64_t frame_id = 0;
+  uint64_t visual_id = 0;
+  uint64_t presented_paint = 0;
+  uint64_t load_generation = 0;
+  uint64_t load_start_ms = 0;
+  std::unordered_set<std::string> timing_flags;
+  bool load_failed = false;
+  napi_ref frame_listener = nullptr;
+  bool notification_pending = false;
   int expected_frame_width = 0;
   int expected_frame_height = 0;
   LayoutSize target_layout;
@@ -1132,6 +1148,26 @@ struct ViewState {
   napi_ref resource_fetcher_ref = nullptr;
   napi_ref error_handler_ref = nullptr;
 };
+
+// Called with the view lock held. Coalesce raster and timing notifications
+// without copying pixels or calling JavaScript on a renderer thread.
+void NotifyFrameChange(const std::shared_ptr<ViewState>& state) {
+  if (!state->frame_listener || !state->dispatcher ||
+      state->notification_pending)
+    return;
+  state->notification_pending = true;
+  state->dispatcher->Post([state]() {
+    napi_value callback = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(state->mutex);
+      state->notification_pending = false;
+      if (state->destroyed || !state->frame_listener) return;
+      napi_get_reference_value(state->env, state->frame_listener, &callback);
+    }
+    napi_call_function(state->env, GetUndefined(state->env), callback, 0,
+                       nullptr, nullptr);
+  });
+}
 
 JsDispatcher* GetDispatcher(const std::shared_ptr<ViewState>& state) {
   if (!state) {
@@ -1229,11 +1265,20 @@ class NodeLynxRenderer final : public pub::LynxWindowlessRenderer {
       if (software_presenter_) {
         software_presenter_(rgba.data(), width, frame_height);
       }
+      // Compare the existing software buffers only while a caller is waiting.
+      if (state->frame_listener &&
+          (width != state->frame_width || frame_height != state->frame_height ||
+           rgba != state->rgba_frame)) {
+        ++state->visual_id;
+      }
       state->frame_layout = state->target_layout;
       state->frame_width = width;
       state->frame_height = frame_height;
       state->rgba_frame = std::move(rgba);
       state->has_frame = true;
+      state->presented_paint = state->raster_paint;
+      ++state->frame_id;
+      NotifyFrameChange(state);
       frame_waiters.swap(state->frame_waiters);
       dispatcher = state->dispatcher;
     }
@@ -1369,6 +1414,8 @@ class HeadlessTemplateClient final : public embedder::TemplateRendererClient {
         on_reload_(std::move(on_reload)),
         on_session_refresh_(std::move(on_session_refresh)) {}
 
+  std::function<void()> observe_images;
+
   void OnReloadTemplate(const std::string&, const std::vector<uint8_t>&,
                         const std::shared_ptr<tasm::TemplateData>&) override {
     on_reload_();
@@ -1385,6 +1432,7 @@ class HeadlessTemplateClient final : public embedder::TemplateRendererClient {
   }
 
   void OnLoaded(const std::string& url) override {
+    if (observe_images) observe_images();
     if (on_session_refresh_) {
       on_session_refresh_();
     }
@@ -1410,6 +1458,7 @@ class HeadlessTemplateClient final : public embedder::TemplateRendererClient {
           resolved.push_back(waiter.deferred);
         }
       }
+      NotifyFrameChange(state);
       dispatcher = state->dispatcher;
     }
     if (!resolved.empty() && dispatcher) {
@@ -1417,6 +1466,21 @@ class HeadlessTemplateClient final : public embedder::TemplateRendererClient {
           [env = state->env, resolved = std::move(resolved)]() mutable {
             ResolveWaiters(env, std::move(resolved));
           });
+    }
+  }
+
+  void OnPerformanceEntry(const lepus::Value& entry) override {
+    const auto flag = entry.GetProperty(tasm::timing::kIdentifier);
+    if (!flag.IsString() || flag.String().empty() ||
+        !entry.GetProperty(tasm::timing::kPaintEnd).IsNumber())
+      return;
+    const auto start = entry.GetProperty(tasm::timing::kPipelineStart);
+    if (auto state = state_.lock()) {
+      std::lock_guard<std::mutex> lock(state->mutex);
+      // An update from the previous template can arrive after a reload.
+      if (start.IsNumber() && start.Number() < state->load_start_ms) return;
+      if (state->timing_flags.insert(flag.StdString()).second)
+        NotifyFrameChange(state);
     }
   }
 
@@ -1474,6 +1538,8 @@ class HeadlessTemplateClient final : public embedder::TemplateRendererClient {
           }
         }
         if (state->load_waiters.empty()) {
+          state->load_failed = true;
+          NotifyFrameChange(state);
           frame_waiters.swap(state->frame_waiters);
         }
       }
@@ -1753,7 +1819,8 @@ class HeadlessResourceFetcher final : public pub::LynxGenericResourceFetcher {
   std::string base_url_;
 };
 
-class HeadlessLynxViewNode final : public clay::FrameObserver {
+class HeadlessLynxViewNode final : public clay::FrameObserver,
+                                   public clay::BaseImageView::Listener {
  public:
   HeadlessLynxViewNode(napi_env env, std::string resources_path,
                        std::optional<double> width,
@@ -1818,6 +1885,12 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
         {"_sendTouchEvent", nullptr, SendTouchEvent, nullptr, nullptr, nullptr,
          napi_default, nullptr},
         {"_setErrorHandler", nullptr, SetErrorHandler, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"_setFrameListener", nullptr, SetFrameListener, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"_frameStatus", nullptr, FrameStatus, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"_getAllTimingInfo", nullptr, GetAllTimingInfo, nullptr, nullptr,
          nullptr, napi_default, nullptr},
         {"_waitForFrame", nullptr, WaitForFrame, nullptr, nullptr, nullptr,
          napi_default, nullptr},
@@ -2063,6 +2136,27 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
     return GetUndefined(env);
   }
 
+  static HeadlessLynxViewNode* LiveView(napi_env env, napi_callback_info info,
+                                        napi_value* arg = nullptr) {
+    napi_value self;
+    size_t argc = arg ? 1 : 0;
+    napi_get_cb_info(env, info, &argc, arg, &self, nullptr);
+    auto* view = Unwrap(env, self);
+    if (view && !view->destroyed_ && view->NativeView()) return view;
+    ThrowError(env, "view is destroyed");
+    return nullptr;
+  }
+
+  static napi_value GetAllTimingInfo(napi_env env, napi_callback_info info) {
+    auto* view = LiveView(env, info);
+    if (!view) return nullptr;
+    const auto json = lepus::lepusValueToString(
+        view->TemplateRenderer()->GetAllTimingInfo(), false, true);
+    napi_value result;
+    napi_create_string_utf8(env, json.c_str(), json.size(), &result);
+    return result;
+  }
+
   static napi_value GetViewId(napi_env env, napi_callback_info info) {
     napi_value js_this = nullptr;
     napi_get_cb_info(env, info, nullptr, nullptr, &js_this, nullptr);
@@ -2254,6 +2348,148 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
     return GetUndefined(env);
   }
 
+  static napi_value SetFrameListener(napi_env env, napi_callback_info info) {
+    napi_value listener = nullptr;
+    auto* obj = LiveView(env, info, &listener);
+    if (!obj) return nullptr;
+    const bool watching = IsFunction(env, listener);
+    {
+      std::lock_guard<std::mutex> lock(obj->state_->mutex);
+      auto& ref = obj->state_->frame_listener;
+      if (ref) napi_delete_reference(env, ref);
+      ref = nullptr;
+      if (watching) napi_create_reference(env, listener, 1, &ref);
+    }
+    // Keep the observer until teardown to drain queued paints.
+    auto* page = watching ? obj->GetPageView() : nullptr;
+    if (page && !obj->AutoSizeEnabled())
+      page->GetViewContext()->SetFrameObserver(obj);
+    return GetUndefined(env);
+  }
+
+  struct WatchedImage {
+    fml::WeakPtr<clay::BaseView> view;
+    std::string failed_source;
+  };
+  std::unordered_map<clay::BaseImageView*, WatchedImage> images_;
+
+  void OnImageLoadSuccess(clay::BaseImageView* image, int, int) override {
+    images_.at(image).failed_source.clear();
+  }
+
+  void OnImageDecodedSuccess(clay::BaseImageView*) override {}
+
+  void OnImageLoadError(clay::BaseImageView* image,
+                        const std::string&) override {
+    images_.at(image).failed_source = image->GetSource();
+    // A failed download may never schedule a paint.
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    NotifyFrameChange(state_);
+  }
+
+  void BeginFrameLoad() {
+    ClearImageListeners();
+    fixed_needs_paint_ = false;
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    ++state_->load_generation;
+    state_->load_start_ms = base::CurrentSystemTimeMilliseconds();
+    state_->timing_flags.clear();
+    state_->load_failed = false;
+    NotifyFrameChange(state_);
+  }
+
+  void ClearImageListeners() {
+    for (auto& [image, watch] : images_) {
+      if (watch.view) image->SetImageLoadListener(nullptr);
+    }
+    images_.clear();
+  }
+
+  void CollectImages(clay::PageView* page, Json::Value* result) {
+    for (auto it = images_.begin(); it != images_.end();) {
+      it = it->second.view ? std::next(it) : images_.erase(it);
+    }
+    const clay::FloatRect viewport(0, 0, page->Width(), page->Height());
+    std::vector<clay::BaseView*> views(page->GetChildren());
+    while (!views.empty()) {
+      auto* view = views.back();
+      views.pop_back();
+      if (!view || !view->attach_to_tree() || !view->Visible() ||
+          view->Opacity() <= 0)
+        continue;
+      const auto& children = view->GetChildren();
+      views.insert(views.end(), children.begin(), children.end());
+      if (!view->Is<clay::BaseImageView>()) continue;
+      auto* image = static_cast<clay::BaseImageView*>(view);
+      // Internal children such as video posters have their own listener.
+      if (image->IsSVG() || image->GetName() != "image" ||
+          page->GetViewContext()->FindViewByViewId(image->id()) != image)
+        continue;
+      auto& watch = images_[image];
+      if (!watch.view) {
+        watch.view = image->GetWeakPtr();
+        image->SetImageLoadListener(this);
+      }
+      if (!result) continue;
+      const auto source = image->GetSource();
+      if (source.empty() ||
+          (view->Width() > 0 && view->Height() > 0 &&
+           !viewport.Intersects(view->BoundsRelativeTo(nullptr))))
+        continue;
+      // HasContent can include a placeholder or a retained previous source.
+      auto* render = static_cast<clay::RenderImage*>(image->render_object());
+      auto* resource = render->GetImage();
+      if (resource && render->HasContent() && resource->GetImage() &&
+          clay::url::TrimUrl(source) ==
+              clay::url::TrimUrl(resource->GetImage()->GetUrl()))
+        continue;
+      (*result)[watch.failed_source == source ? "failed" : "pending"].append(
+          "image#" + std::to_string(view->id()));
+    }
+  }
+
+  static napi_value FrameStatus(napi_env env, napi_callback_info info) {
+    napi_value flag = nullptr;
+    auto* obj = LiveView(env, info, &flag);
+    if (!obj) return nullptr;
+    const auto timing_flag = GetString(env, flag);
+    if (const char* error = obj->SyncFrameSize(true)) {
+      ThrowError(env, error);
+      return nullptr;
+    }
+    // Fence early updates once the initial raster has presented.
+    if (obj->fixed_needs_paint_) obj->RequestTrackedPaint();
+    Json::Value result(Json::objectValue);
+    auto* page = obj->GetPageView();
+    if (!page || !page->HasMeaningfulLayout()) {
+      result["pending"].append("layout");
+    } else {
+      if (page->HasPendingFrameChanges()) result["pending"].append("paint");
+      obj->CollectImages(page, &result);
+    }
+    {
+      const auto& state = obj->state_;
+      std::lock_guard<std::mutex> lock(state->mutex);
+      result["generation"] = static_cast<double>(state->load_generation);
+      result["frameId"] = static_cast<double>(state->frame_id);
+      result["visualId"] = static_cast<double>(state->visual_id);
+      const auto& flags = state->timing_flags;
+      result["actualFmpObserved"] =
+          flags.count(tasm::timing::kLynxTimingActualFMPFlag) != 0;
+      result["timingFlagObserved"] = flags.count(timing_flag) != 0;
+      result["loadFailed"] = state->load_failed;
+      if (obj->fixed_needs_paint_ || !state->load_waiters.empty() ||
+          !state->has_frame ||
+          state->presented_paint != state->requested_paint) {
+        result["pending"].append("present");
+      }
+    }
+    const auto json = Json::FastWriter().write(result);
+    napi_value value;
+    napi_create_string_utf8(env, json.c_str(), json.size(), &value);
+    return value;
+  }
+
   static napi_value WaitForFrame(napi_env env, napi_callback_info info) {
     napi_value js_this = nullptr;
     napi_get_cb_info(env, info, nullptr, nullptr, &js_this, nullptr);
@@ -2299,9 +2535,12 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
 
   static napi_value CaptureFrame(napi_env env, napi_callback_info info) {
     napi_value js_this = nullptr;
-    size_t argc = 1;
-    napi_value metadata = nullptr;
-    napi_get_cb_info(env, info, &argc, &metadata, &js_this, nullptr);
+    size_t argc = 2;
+    napi_value args[2] = {};
+    napi_get_cb_info(env, info, &argc, args, &js_this, nullptr);
+    double generation = 0;
+    const bool tracked = argc > 1 && GetDouble(env, args[1], &generation);
+    uint64_t frame_id = 0;
     auto* obj = Unwrap(env, js_this);
     if (!obj || obj->destroyed_) {
       ThrowError(env, "view is destroyed");
@@ -2318,6 +2557,11 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
     std::vector<uint8_t> frame;
     {
       std::lock_guard<std::mutex> lock(obj->state_->mutex);
+      if (tracked && (!obj->state_->has_frame ||
+                      generation != obj->state_->load_generation)) {
+        return GetUndefined(env);
+      }
+      frame_id = obj->state_->frame_id;
       if (!obj->state_->has_frame || obj->state_->rgba_frame.empty()) {
         ThrowError(env, "no frame has been rendered");
         return nullptr;
@@ -2340,7 +2584,12 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
     napi_set_named_property(env, result, "width", width_value);
     napi_set_named_property(env, result, "height", height_value);
     napi_set_named_property(env, result, "data", data_value);
-    if (argc && GetBool(env, metadata)) {
+    if (tracked) {
+      napi_value id;
+      napi_create_double(env, frame_id, &id);
+      napi_set_named_property(env, result, "frameId", id);
+    }
+    if (argc && GetBool(env, args[0])) {
       napi_value size = nullptr;
       napi_create_object(env, &size);
       napi_create_double(env, layout.width, &width_value);
@@ -2735,6 +2984,12 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
             target->RefreshSessionId();
           }
         });
+    if (!windowed_ && page) {
+      // Observe image failures even when waiting starts after load.
+      template_client_->observe_images = [this]() {
+        if (auto* page = GetPageView()) CollectImages(page, nullptr);
+      };
+    }
     // Register before LynxViewClients so reload cancels in-flight bridge waits
     // before LynxViewClients::OnReloadTemplate calls Reset(true).
     auto* view_clients = view->lynx_view_clients.get();
@@ -2832,8 +3087,9 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
       if (!global_props.empty()) {
         node_->global_props_ = MakeTemplateData(global_props);
       }
+      node_->BeginFrameLoad();
       node_->InvalidateFrame();
-      node_->RequestAdaptivePaint();
+      node_->RequestTrackedPaint();
       node_->TemplateRenderer()->ReloadTemplate(
           template_data ? template_data->Impl()->template_data : nullptr,
           nullptr,
@@ -2919,6 +3175,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
                            std::vector<uint8_t> bytes, bool from_script,
                            bool from_url = false) {
     request.seq = ++latest_template_load_seq_;
+    BeginFrameLoad();
     if (host_script_target_) {
       const auto outcome = NodeHostScript::BeforeLoadTemplate(
           TemplateRenderer()->GetViewId(), request.url, bytes,
@@ -2962,7 +3219,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
       TemplateRenderer()->UpdateGlobalProps(
           global_props_->Impl()->template_data->GetValue());
     }
-    RequestAdaptivePaint();
+    if (AutoSizeEnabled()) RequestTrackedPaint();
     TemplateRenderer()->LoadTemplate(
         request.url, std::move(bytes), nullptr,
         initial_template_data ? initial_template_data->Impl()->template_data
@@ -2991,7 +3248,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
       TemplateRenderer()->UpdateGlobalProps(
           global_props_->Impl()->template_data->GetValue());
     }
-    RequestAdaptivePaint();
+    RequestTrackedPaint();
   }
 
   struct LoadUrlFetchData {
@@ -3193,13 +3450,18 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
 
   bool AutoSizeEnabled() const { return auto_width_ || auto_height_; }
 
-  void RequestAdaptivePaint() {
-    if (!AutoSizeEnabled()) return;
+  void RequestTrackedPaint() {
     if (auto* page = GetPageView()) {
       {
         std::lock_guard<std::mutex> lock(state_->mutex);
+        if (!AutoSizeEnabled() &&
+            (!state_->frame_listener || !state_->has_frame)) {
+          fixed_needs_paint_ = true;
+          return;
+        }
+        fixed_needs_paint_ = false;
         ++state_->requested_paint;
-        state_->has_frame = false;
+        if (AutoSizeEnabled()) state_->has_frame = false;
       }
       // Changes can affect the pixels without changing the layout.
       page->RequestPaintBase();
@@ -3217,6 +3479,10 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
     uint64_t paint;
     {
       std::lock_guard<std::mutex> lock(state_->mutex);
+      if (!AutoSizeEnabled() && state_->frame_listener &&
+          page->HasPendingFrameChanges()) {
+        ++state_->requested_paint;
+      }
       paint = state_->requested_paint;
     }
     // Place a marker ahead of this frame on the raster queue so an older
@@ -3319,6 +3585,8 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
       {
         std::lock_guard<std::mutex> lock(state_->mutex);
         state_->destroyed = true;
+        if (auto ref = std::exchange(state_->frame_listener, nullptr))
+          napi_delete_reference(env_, ref);
         state_->dispatcher = nullptr;
         for (auto& waiter : state_->load_waiters) {
           if (waiter.deferred) {
@@ -3343,6 +3611,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
       template_fetch_waiters_.clear();
     }
 
+    ClearImageListeners();
     DestroyNativeModuleBridge(native_module_bridge_);
     native_module_bridge_.reset();
     if (host_script_target_) {
@@ -3359,9 +3628,10 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
     if (NativeView() && template_client_) {
       TemplateRenderer()->RemoveClient(template_client_.get());
     }
-    if (AutoSizeEnabled()) {
+    {
       auto* page = GetPageView();
-      if (page && page->GetViewContext()) {
+      if (page && page->GetViewContext() &&
+          page->GetViewContext()->GetFrameObserver() == this) {
         page->GetViewContext()->SetFrameObserver(nullptr);
       }
     }
@@ -3410,6 +3680,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
   bool auto_height_ = false;
   double max_width_ = 0;
   double max_height_ = 0;
+  bool fixed_needs_paint_ = false;
   uint64_t queued_paint_ = 0;
   bool windowed_ = false;
   WindowedLynxViewOptions window_options_;

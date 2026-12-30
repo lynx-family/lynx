@@ -3,6 +3,8 @@
 // LICENSE file in the root directory of this source tree.
 
 import type {
+  FrameWaitResult,
+  LynxTimingInfo,
   HeadlessLynxView,
   LynxTemplateRenderer,
   ScreenshotResult,
@@ -13,6 +15,11 @@ declare const renderer: LynxTemplateRenderer;
 declare const withMetadata: boolean;
 
 for (const target of [view, renderer]) {
+  const legacy: Promise<void> = target.waitForFrame(500);
+  const ready: Promise<FrameWaitResult> = target.waitForFrame({ settleMs: 0 });
+  const timing: LynxTimingInfo = target.getAllTimingInfo();
+  // @ts-expect-error Unknown wait policy.
+  target.waitForFrame({ timingPolicy: 'optional' });
   const png: Promise<Buffer> = target.screenshot();
   const plain: Promise<Buffer> = target.screenshot({ withMetadata: false });
   const full: Promise<ScreenshotResult> = target.screenshot({
