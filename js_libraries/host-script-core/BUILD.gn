@@ -15,6 +15,7 @@ action("generate_hsr_core_js") {
     "scripts/build.mjs",
     "src/entry.ts",
     "src/framework.ts",
+    "src/host-script-native-modules.ts",
     "src/interceptor-rules.ts",
     "src/intrinsics.ts",
     "src/lynx-views.ts",

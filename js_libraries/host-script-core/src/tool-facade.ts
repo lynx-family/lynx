@@ -7,6 +7,7 @@ import {
   hasRequest,
   validateOnArgs,
 } from './interceptor-rules.js';
+import { installHostScriptNativeModulesWithBackend } from './host-script-native-modules.js';
 import type { Intrinsics } from './intrinsics.js';
 import { createLynxViewsWithBackend } from './lynx-views.js';
 import type { LynxViewsController } from './lynx-views.js';
@@ -74,6 +75,95 @@ export function bootstrapTool(
   };
 
   let views: LynxViewsController | null = null;
+  const hostScriptNativeModules = installHostScriptNativeModulesWithBackend(
+    {
+      list: () => {
+        const raw = callFramework(FrameworkMethod.HostScriptNativeModulesList);
+        if (!intrinsics.ArrayIsArray(raw)) return [];
+        const out: string[] = [];
+        for (let i = 0; i < raw.length; i++) {
+          out.push(intrinsics.String(raw[i]));
+        }
+        return out;
+      },
+      has: (moduleName) =>
+        Boolean(
+          callFramework(FrameworkMethod.HostScriptNativeModulesHas, {
+            module: moduleName,
+          })
+        ),
+      callSync: (paramsJson) =>
+        callFramework(FrameworkMethod.HostScriptNativeModulesCallSync, {
+          paramsJson,
+        }) as string,
+      call: (_moduleName, _method, paramsJson, binary, cb) => {
+        const cbId = nextAsyncId++;
+        localAsyncCallbacks.set(cbId, cb);
+        try {
+          const reqPayload: Record<string, unknown> = {
+            paramsJson,
+            cbId,
+          };
+          if (binary !== undefined) reqPayload.binary = binary;
+          callFramework(
+            FrameworkMethod.HostScriptNativeModulesCall,
+            reqPayload
+          );
+        } catch {
+          localAsyncCallbacks.delete(cbId);
+          cb(ErrorCode.InvalidState);
+        }
+      },
+      setListening: (listening) => {
+        try {
+          callFramework(FrameworkMethod.HostScriptNativeModulesSetListening, {
+            listening,
+          });
+        } catch {
+          // Ignore when detached.
+        }
+      },
+      setTimer: (delayMs, cb) => {
+        const timerId = nextTimerId++;
+        localTimers.set(timerId, cb);
+        try {
+          const id = callFramework(FrameworkMethod.TimerSet, {
+            delayMs,
+            timerId,
+          });
+          return typeof id === 'number' ? id : 0;
+        } catch {
+          localTimers.delete(timerId);
+          return 0;
+        }
+      },
+      clearTimer: (timerId) => {
+        localTimers.delete(timerId);
+        try {
+          callFramework(FrameworkMethod.TimerClear, { timerId });
+        } catch {
+          // Ignore when detached.
+        }
+      },
+      reportError: (err) => {
+        let message = 'Native module event listener error';
+        try {
+          message = intrinsics.String(err);
+        } catch {
+          // Keep fallback.
+        }
+        try {
+          callFramework(FrameworkMethod.HostScriptNativeModulesReportError, {
+            message,
+          });
+        } catch {
+          // Ignore when detached.
+        }
+      },
+    },
+    intrinsics
+  );
+  cleanupTasks.push(hostScriptNativeModules.teardown);
 
   if (config.enableViews) {
     views = createLynxViewsWithBackend(
@@ -506,6 +596,13 @@ export function bootstrapTool(
 
     if (op === ToolOp.ViewLifecycle || op === ToolOp.ViewDestroyed) {
       if (views) views.handleEvent(op, payload);
+      return undefined;
+    }
+
+    if (op === ToolOp.HostScriptNativeModulesEvent) {
+      if (typeof payload.payloadJson === 'string') {
+        hostScriptNativeModules.handleEvent(payload.payloadJson);
+      }
       return undefined;
     }
 

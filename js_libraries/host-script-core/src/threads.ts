@@ -3,7 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 import type { Intrinsics } from './intrinsics.js';
-import { ErrorCode } from './protocol.js';
+import { ErrorCode, MAX_TIMER_DELAY_MS } from './protocol.js';
 import type { HostScriptDomain } from './protocol.js';
 
 const INVOKE_SYNC_SOURCE =
@@ -209,7 +209,7 @@ export function installThreadsWithBackend(
     const cb = args[0] as Function;
     let delay = args.length > 1 && typeof args[1] === 'number' ? args[1] : 0;
     if (!intrinsics.NumberIsFinite(delay) || delay < 0) delay = 0;
-    if (delay > 2147483647) delay = 2147483647;
+    if (delay > MAX_TIMER_DELAY_MS) delay = MAX_TIMER_DELAY_MS;
     const extraArgs: unknown[] = [];
     for (let i = 2; i < args.length; i++) {
       extraArgs.push(args[i]);
