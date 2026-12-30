@@ -1425,16 +1425,17 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 }
 
 - (CGRect)getBoundingClientRectToScreen {
+  UIView* view = self.touchEventSourceView ?: self.view;
   if (_context.enableiOSAnimationLayerForExposure) {
-    CALayer* layer = self.view.layer.presentationLayer ?: self.view.layer.modelLayer;
+    CALayer* layer = view.layer.presentationLayer ?: view.layer.modelLayer;
     CGRect layerBounds = layer.bounds;
     if (isnan(layerBounds.origin.x) || isnan(layerBounds.origin.y) ||
         isnan(layerBounds.size.width) || isnan(layerBounds.size.height)) {
-      layerBounds = self.view.bounds;
+      layerBounds = view.bounds;
     }
     return [layer convertRect:layerBounds toLayer:nil];
   }
-  return [self.view convertRect:self.view.bounds toView:nil];
+  return [view convertRect:view.bounds toView:nil];
 }
 
 - (void)removeChildrenExposureUI {
