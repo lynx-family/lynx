@@ -5,6 +5,7 @@
 #ifndef DEVTOOL_LYNX_DEVTOOL_ELEMENT_ELEMENT_INSPECTOR_H_
 #define DEVTOOL_LYNX_DEVTOOL_ELEMENT_ELEMENT_INSPECTOR_H_
 
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -273,7 +274,8 @@ class ElementInspector {
   static Element* GetChildElementForComponentRemoveView(Element* element);
 
   static void Flush(Element* element,
-                    const CSSVariableSnapshot* variable_snapshot = nullptr);
+                    const CSSVariableSnapshot* variable_snapshot = nullptr,
+                    std::string_view edited_attribute = {});
   static void InitStyleRoot(const lynx::base::any& data);
   static void InitStyleRootWithElement(Element* element);
   static void SetStyleRoot(const lynx::base::any& data);

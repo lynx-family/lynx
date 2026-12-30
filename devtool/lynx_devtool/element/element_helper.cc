@@ -1516,7 +1516,7 @@ void ElementHelper::SetAttributes(Element* ptr, const std::string& name,
     return;
   }
 
-  ElementInspector::Flush(ptr);
+  ElementInspector::Flush(ptr, nullptr, name);
 }
 
 void ElementHelper::RemoveAttributes(Element* ptr, const std::string& name) {
