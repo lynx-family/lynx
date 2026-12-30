@@ -1,0 +1,18 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementCompose {
+  [Slot="140", JsName="__SetComposeModifier", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSetComposeModifier(ComposeElementRef owner, ModifierValue modifier);
+
+  // A custom kind also needs a tag at the native boundary.
+  [Slot="141", JsName="__CreateCompose", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ComposeElementRef FiberCreateCompose(long long parentComponentUniId, ComposeElementKind kind);
+
+  [Slot="153", JsName="__GetComposeMountElement", Runtime="lepus,lepusng", Exposure=Runtime]
+  ElementRef FiberGetComposeMountElement(ComposeElementRef handle);
+
+  [Slot="154", JsName="__GetComposeContentElement", Runtime="lepus,lepusng", Exposure=Runtime]
+  ElementRef FiberGetComposeContentElement(ComposeElementRef handle);
+};

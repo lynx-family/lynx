@@ -1,0 +1,63 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementEvent {
+  [Slot="39", JsName="__AddEvent", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberAddEvent(ElementRef node, DOMString type, DOMString name, EventHandler func);
+
+  [Slot="40", JsName="__SetEvents", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSetEvents(ElementRef node, EventList events);
+
+  [Slot="41", JsName="__GetEvent", Runtime="lepus,lepusng", Exposure=TypeScript]
+  PropertyMap FiberGetEvent(ElementRef node, DOMString name, DOMString type);
+
+  [Slot="42", JsName="__GetEvents", Runtime="lepus,lepusng", Exposure=TypeScript]
+  EventMap FiberGetEvents(ElementRef node);
+
+  [Slot="73", JsName="__SetGestureDetector", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncSetGestureDetector]
+  void FiberSetGestureDetector(ElementRef node, long long gestureID, long gestureType, GestureConfig config, GestureRelations relationMap);
+
+  [Slot="74", JsName="__RemoveGestureDetector", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncRemoveGestureDetector]
+  void FiberRemoveGestureDetector(ElementRef node, long long gestureID);
+
+  [Slot="86", JsName="__SetGestureState", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncSetGestureState]
+  void FiberSetGestureState(ElementRef node, long long gestureID, long state);
+
+  [Slot="93", JsName="__ConsumeGesture", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncConsumeGesture]
+  void FiberConsumeGesture(ElementRef node, long long gestureID, GestureOptions options);
+
+  [Slot="112", JsName="__AddEventListener", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberAddEventListener(ElementRef node, DOMString name, EventListener callback, ElementEventListenerOptions options);
+
+  [Slot="113", JsName="__RemoveEventListener", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFunctionFiberRemoveEventListener]
+  void FiberRemoveEventListener(ElementRef node, DOMString name, EventListener callback, ElementEventListenerOptions options);
+
+  [Slot="114", JsName="__CreateEvent", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementEventRef FiberCreateEvent(ElementEventType type, DOMString name, ElementEventOptions options, Options detail);
+
+  [Slot="115", JsName="__DispatchEvent", Runtime="lepus,lepusng", Exposure=TypeScript]
+  boolean FiberDispatchEvent(ElementRef node, ElementEventRef event);
+
+  [Slot="116", JsName="__StopPropagation", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberStopPropagation(ElementEventRef event);
+
+  [Slot="117", JsName="__StopImmediatePropagation", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberStopImmediatePropagation(ElementEventRef event);
+
+  [Slot="118", JsName="__InvokeUIMethod", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementList InvokeUIMethod(ElementRef e, DOMString method, Options params, UIMethodCallback callback);
+
+  /// ElementAnimate function - controls animations on DOM elements
+  /// @param element - The DOM element to animate (FiberElement reference)
+  /// @param args - Animation configuration array
+  /// @returns undefined
+  [Slot="126", JsName="__ElementAnimate", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void ElementAnimate(ElementRef element, AnimationArgs args);
+
+  [Slot="136", JsName="__RemoveEventListeners", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFunctionFiberRemoveEventListeners]
+  void FiberRemoveEventListeners(ElementRef node);
+
+  [Slot="142", JsName="__InvokeMethod", Runtime="lepus,lepusng", Exposure=Runtime]
+  Value FiberInvokeMethod(ElementRef node, DOMString method, Options params);
+};

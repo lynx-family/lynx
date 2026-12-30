@@ -1,0 +1,43 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementSignal {
+  // Options may provide an equality callback.
+  [Slot="95", JsName="__CreateSignal", Runtime="lepus,lepusng", Exposure=Runtime]
+  SignalRef FiberCreateSignal(Value initial, optional SignalOptions options);
+
+  // A signal array takes a matching value array. Options can request skipCompare.
+  [Slot="96", JsName="__WriteSignal", Runtime="lepus,lepusng", Exposure=Runtime]
+  void FiberWriteSignal(SignalTarget target, Value value, optional WriteOptions options);
+
+  // Reads a signal or a memo.
+  [Slot="97", JsName="__ReadSignal", Runtime="lepus,lepusng", Exposure=Runtime]
+  Value FiberReadSignal(SignalSource source);
+
+  [Slot="98", JsName="__CreateComputation", Runtime="lepus,lepusng", Exposure=Runtime]
+  ComputationRef FiberCreateComputation(Callback block, Value initial, optional boolean pure);
+
+  [Slot="99", JsName="__CreateMemo", Runtime="lepus,lepusng", Exposure=Runtime]
+  MemoRef FiberCreateMemo(Callback block, Value initial, optional SignalOptions options);
+
+  [Slot="100", JsName="__CreateScope", Runtime="lepus,lepusng", Exposure=Runtime]
+  Value FiberCreateScope(Callback block);
+
+  [Slot="101", JsName="__GetScope", Runtime="lepus,lepusng", Exposure=Runtime]
+  ScopeRef? FiberGetScope();
+
+  // Scopes, computations and memos share the cleanup protocol.
+  [Slot="102", JsName="__CleanUp", Runtime="lepus,lepusng", Exposure=Runtime]
+  void FiberCleanUp(ScopeRef scope);
+
+  // The callback is retained by its scope until cleanup.
+  [Slot="103", JsName="__OnCleanUp", Runtime="lepus,lepusng", Exposure=Runtime]
+  void FiberOnCleanUp(ScopeRef scope, Callback block);
+
+  [Slot="104", JsName="__UnTrack", Runtime="lepus,lepusng", Exposure=Runtime]
+  Value FiberUnTrack(Callback block);
+
+  [Slot="106", JsName="__RunUpdates", Runtime="lepus,lepusng", Exposure=Runtime]
+  Value FiberRunUpdates(Callback block);
+};

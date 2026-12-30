@@ -243,20 +243,346 @@ export interface SerializedTypedTemplateInstance {
   uid: number;
 }
 
+type AnimationArgs = [
+  operation: AnimationOperation, // Animation operation type
+  name: string, // Animation name
+  keyframes: Keyframe[], // Array of keyframes
+  options?: AnimationTimingOptions, // Timing and configuration options
+] | [
+  operation: AnimationOperation.PAUSE | AnimationOperation.PLAY | AnimationOperation.CANCEL,
+  name: string, // Animation name to pause/play
+];
+
+type ComponentInfo = {
+  componentID?: string;
+  name?: string;
+  path?: string;
+  entry?: string;
+  cssID?: number;
+  config?: Record<string, unknown>;
+};
+
+type FlushOptions = {
+  triggerLayout?: boolean;
+  triggerDataUpdated?: boolean;
+  operationID?: number;
+  nativeUpdateDataOrder?: number;
+  __lynx_timing_flag?: string;
+  elementID?: number;
+  reloadTemplate?: boolean;
+  listID?: number;
+  pipelineOptions?: Record<string, any>;
+  elementIDs?: number[];
+  operationIDs?: number[];
+  asyncFlush?: boolean;
+  onLayoutReady?: () => void;
+  emptyPatch?: boolean;
+};
+
 declare global {
-  /** Loads a compiled CSS section from an already loaded bundle. */
+  // These declarations have no same-name Fiber global.
+  function __SetStaticStyle(node: ElementRef, key: number, value: unknown): void;
+
+  function __CreateGestureDetector(
+    node: ElementRef,
+    gestureID: number,
+    gestureType: number,
+    config: GestureConfig,
+    relationMap: Record<string, number[]>
+  ): void;
+
+  function __GeneratePipelineOptions(): Record<string, any>;
+
+  function __OnPipelineStart(pipeLineId: string, pipeLineOrigin: string): void;
+
+  function __BindPipelineIDWithTimingFlag(pipeLineId: string, timingFlag: string): void;
+
+  function __MarkTiming(pipeLineId: string, timingFlag: string): void;
+
+  function __AddTimingListener(): void;
+
+  // BEGIN generated Fiber declarations
+  function __CreateElement(tag: string, comParentUniID: number, info?: ElementInfo): ElementRef;
+
+  function __CreatePage(componentId: string, cssId: number, info?: ElementInfo): PageElementRef;
+
+  function __CreateComponent(
+    parentComponentUniId: number,
+    componentId: string,
+    cssId: number,
+    entryName: string,
+    name: string,
+    path: string,
+    config?: Record<string, unknown>,
+    info?: ElementInfo,
+  ): ComponentElementRef;
+
+  function __CreateView(parentComponentUniId: number, info?: ElementInfo): ViewElementRef;
+
+  function __CreateList(
+    parentComponentUniId: number,
+    componentAtIndex: ComponentAtIndexCallback,
+    enqueueComponent: EnqueueComponentCallback,
+    info?: ElementInfo,
+    componentAtIndexes?: ComponentAtIndexesCallback,
+  ): ListElementRef;
+
+  function __CreateScrollView(parentComponentUniId: number, info?: ElementInfo): ScrollElementRef;
+
+  function __CreateText(parentComponentUniId: number, info?: ElementInfo): TextElementRef;
+
+  function __CreateImage(parentComponentUniId: number, info?: ElementInfo): ImageElementRef;
+
+  function __CreateRawText(text: string, info?: ElementInfo): RawTextElementRef;
+
+  function __CreateNonElement(parentComponentUniId: number): ElementRef;
+
+  function __CreateWrapperElement(parentComponentUniId: number): WrapperElementRef;
+
+  function __AppendElement(parent: ElementRef, current: ElementRef): ElementRef;
+
+  function __RemoveElement(parent: ElementRef, current: ElementRef): ElementRef;
+
+  function __InsertElementBefore(
+    parent: ElementRef,
+    current: ElementRef,
+    marker?: ElementRef,
+  ): ElementRef;
+
+  function __FirstElement(current: ElementRef): ElementRef | null;
+
+  function __LastElement(current: ElementRef): ElementRef | null;
+
+  function __NextElement(node: ElementRef): ElementRef | null;
+
+  function __ReplaceElement(newElement: ElementRef, oldElement: ElementRef): void;
+
+  function __SwapElement(left: ElementRef, right: ElementRef): void;
+
+  function __GetParent(current: ElementRef): ElementRef | null;
+
+  function __GetChildren(current: ElementRef | ComposeElementRef): ElementRef[];
+
+  function __CloneElement(ele: ElementRef, options: Record<string, any>): ElementRef;
+
+  function __ElementIsEqual(left: ElementRef, right: ElementRef): boolean;
+
+  function __GetElementUniqueID(node: ElementRef): number;
+
+  function __GetTag(node: ElementRef): string;
+
+  function __SetAttribute(
+    current: ElementRef | ComposeElementRef,
+    attrName: string,
+    value: any,
+  ): void;
+
+  function __GetAttributes(e: ElementRef): Record<string, any>;
+
+  function __AddClass(current: ElementRef, className: string): void;
+
+  function __SetClasses(current: ElementRef, className: string | undefined): void;
+
+  function __GetClasses(current: ElementRef): string[];
+
+  function __AddInlineStyle(e: ElementRef, key: number | string, value: unknown): void;
+
+  function __SetInlineStyles(node: ElementRef, value: unknown): void;
+
+  function __GetInlineStyles(node: ElementRef): string;
+
+  function __AddEvent(
+    node: ElementRef,
+    type: string,
+    name: string,
+    func: string | Object | undefined,
+  ): void;
+
+  function __SetEvents(node: ElementRef, events: Record<string, unknown>[] | undefined): void;
+
+  function __GetEvent(node: ElementRef, name: string, type: string): Record<string, any>;
+
+  function __GetEvents(node: ElementRef): Record<string, Record<string, any>>;
+
+  function __SetID(node: ElementRef, id: string | null): void;
+
+  function __GetID(node: ElementRef): string;
+
+  function __AddDataset(node: ElementRef, key: string, value: unknown): void;
+
+  function __SetDataset(node: ElementRef, value: Record<string, unknown> | undefined): void;
+
+  function __GetDataset(node: ElementRef): Record<string, unknown>;
+
+  function __GetComponentID(node: ElementRef): string;
+
+  function __UpdateComponentID(node: ElementRef, id: string): void;
+
+  function __ElementFromBinary(
+    elementTemplateKey: string,
+    parentComponentUniId: number,
+  ): ElementRef[];
+
+  function __UpdateListCallbacks(
+    node: ListElementRef,
+    componentAtIndex: ComponentAtIndexCallback,
+    enqueueComponent: EnqueueComponentCallback,
+    componentAtIndexes: ComponentAtIndexesCallback,
+  ): void;
+
+  function __FlushElementTree(element?: ElementRef, options?: FlushOptions): void;
+
+  function __OnLifecycleEvent(args: any[]): void;
+
+  function __QueryComponent(
+    source: string,
+    callback?: (evalResult: DynamicComponentResult) => void,
+  ): { evalResult: unknown };
+
+  function __SetCSSId(node: ElementRef | ElementRef[], cssId: number, entryName?: string): void;
+
+  function _ReportError(err: Error, info: { errorCode: number; }): void;
+
+  function __GetDataByKey(node: ElementRef, key: string): any;
+
+  function __ReplaceElements(
+    parent: ElementRef,
+    insertedChildren: ElementRef | ElementRef[] | undefined,
+    removedChildren: ElementRef | ElementRef[] | undefined,
+  ): void;
+
+  function __QuerySelector(
+    root: ElementRef,
+    cssSelector: string,
+    params: SelectorParams,
+  ): ElementRef;
+
+  function __QuerySelectorAll(
+    root: ElementRef,
+    cssSelector: string,
+    params: SelectorParams,
+  ): ElementRef[];
+
+  function __SetLepusInitData(initData: Object): void;
+
+  function __AddConfig(ele: ElementRef, key: string, value: any): void;
+
+  function __SetConfig(ele: ElementRef, config: Record<string, any>): void;
+
+  function __UpdateComponentInfo(node: ElementRef, params: ComponentInfo): void;
+
+  function __GetConfig(ele: ElementRef): Record<string, unknown>;
+
+  function __GetInlineStyle(node: ElementRef, propertyId: number): string;
+
+  function __SetGestureDetector(
+    node: ElementRef,
+    gestureID: number,
+    gestureType: number,
+    config: GestureConfig,
+    relationMap: Record<string, number[]>,
+  ): void;
+
+  function __RemoveGestureDetector(node: ElementRef, gestureID: number): void;
+
+  function __GetAttributeByName(e: ElementRef, name: string): any;
+
+  function __GetAttributeNames(e: ElementRef): string[];
+
+  function __GetPageElement(): ElementRef;
+
+  function __CreateIf(parentComponentUniId: number, info?: ElementInfo): IfElementRef;
+
+  function __CreateFor(parentComponentUniId: number, info?: ElementInfo): ForElementRef;
+
+  function __CreateBlock(parentComponentUniId: number, info?: ElementInfo): BlockElementRef;
+
+  function __UpdateIfNodeIndex(node: IfElementRef, ifIndex: number): void;
+
+  function __UpdateForChildCount(node: ForElementRef, childCount: number): void;
+
+  function __GetElementByUniqueID(elementId: number): ElementRef | null | undefined;
+
+  function __LoadLepusChunk(name: string, cfg: { chunkType: number }): void;
+
+  function __SetGestureState(node: ElementRef, gestureID: number, state: number): void;
+
+  function __MarkTemplateElement(ele: ElementRef): void;
+
+  function __IsTemplateElement(ele: ElementRef): boolean;
+
+  function __MarkPartElement(ele: ElementRef, key: string): void;
+
+  function __GetTemplateParts(ele: ElementRef): Record<string, ElementRef>;
+
+  function __AsyncResolveElement(element: ElementRef): void;
+
+  function __ConsumeGesture(
+    node: ElementRef,
+    gestureID: number,
+    options: Record<string, boolean>,
+  ): void;
+
+  function __CreateFrame(comParentUniID: number, options?: Record<string, unknown>): ElementRef;
+
+  function __CreateStyleObject(styleObject: Object): StyleObjectRef;
+
+  function __SetStyleObject(elementRef: ElementRef, styleObjects: Array<Object>): void;
+
+  function __UpdateStyleObject(styleObjectRef: StyleObjectRef, styleObject: Object): void;
+
+  function __AsyncResolveSubtree(node: ElementRef): void;
+
+  function __AddEventListener(
+    node: ElementRef,
+    name: string,
+    callback: ElementEventCallback | string,
+    options: ElementEventListenerOptions,
+  ): void;
+
+  function __RemoveEventListener(
+    node: ElementRef,
+    name: string,
+    callback: ElementEventCallback | string,
+    options: ElementEventListenerOptions,
+  ): void;
+
+  function __CreateEvent(
+    type: ElementEventType,
+    name: string,
+    options: ElementEventOptions,
+    detail: Record<string, unknown>,
+  ): ElementEventRef;
+
+  function __DispatchEvent(node: ElementRef, event: ElementEventRef): boolean;
+
+  function __StopPropagation(event: ElementEventRef): void;
+
+  function __StopImmediatePropagation(event: ElementEventRef): void;
+
+  function __InvokeUIMethod(
+    e: ElementRef,
+    method: string,
+    params: Record<string, unknown>,
+    callback: (res: { code: number; data: unknown }) => void,
+  ): ElementRef[];
+
+  /**
+   * ElementAnimate function - controls animations on DOM elements
+   * @param element - The DOM element to animate (FiberElement reference)
+   * @param args - Animation configuration array
+   * @returns undefined
+   */
+  function __ElementAnimate(element: ElementRef, args: AnimationArgs): void;
+
+  /**
+   * Loads a compiled CSS section from an already loaded bundle.
+   */
   function __LoadStyleSheet(sectionName: string, bundleUrl: string): StyleSheetRef | undefined;
 
   /**
-   * Attaches a CSS style scope to the host's children. The host remains in its
-   * enclosing scope and inherited properties, including custom properties,
-   * still pass through the host.
-   * @param host The element that hosts the new scope.
-   * @returns Whether a new scope was attached.
+   * Appends the stylesheet to the page's adopted stylesheets.
    */
-  function __AttachShadowRoot(host: ElementRef): boolean;
-
-  /** Appends the stylesheet to the page's adopted stylesheets. */
   function __AdoptStyleSheet(styleSheet: StyleSheetRef): void;
 
   /**
@@ -265,24 +591,6 @@ declare global {
    * @param styleSheet The loaded stylesheet handle.
    */
   function __AdoptStyleSheet(host: ElementRef, styleSheet: StyleSheetRef): void;
-
-  /**
-   * Removes every adoption of this handle from the current page, preserving
-   * the order of other adopted stylesheets and the bundle's base styles.
-   * Returns false for an invalid or unadopted handle. Handles remain reusable.
-   * Existing elements are restyled on the next element-tree flush.
-   * Loaded platform fonts retain their registration/cache lifecycle.
-   */
-  function __RemoveStyleSheet(styleSheet: StyleSheetRef): boolean;
-
-  /**
-   * Removes every adoption of a loaded stylesheet from the host's attached
-   * scope, preserving the order of other sheets.
-   * @param host An element with a scope attached by `__AttachShadowRoot`.
-   * @param styleSheet The loaded stylesheet handle.
-   * @returns Whether any adoption was removed.
-   */
-  function __RemoveStyleSheet(host: ElementRef, styleSheet: StyleSheetRef): boolean;
 
   /**
    * Replaces the page's complete adopted stylesheet set in array order.
@@ -310,308 +618,6 @@ declare global {
    */
   function __ReplaceStyleSheets(host: ElementRef, styleSheets: (StyleSheetRef | string)[]): boolean;
 
-  function __CreatePage(componentId: string, cssId: number, info?: ElementInfo): PageElementRef;
-
-  function __CreateComponent(
-    parentComponentUniId: number,
-    componentId: string,
-    cssId: number,
-    entryName: string,
-    name: string,
-    path: string,
-    config?: Record<string, unknown>,
-    info?: ElementInfo,
-  ): ComponentElementRef;
-
-  function __CreateView(parentComponentUniId: number, info?: ElementInfo): ViewElementRef;
-
-  function __CreateCompose(
-    parentComponentUniId: number,
-    kind: ComposeElementKind,
-  ): ComposeElementRef;
-
-  /**
-   * Synchronously measures a detached Compose Text handle in layout-in-element mode.
-   * Width, height, and returned metrics are in logical CSS pixels, not platform layout units.
-   * Modes follow Starlight: 0 = indefinite, 1 = definite, 2 = at most.
-   * Unsupported nodes, modes, or execution contexts return undefined.
-   */
-  function __MeasureTextElement(
-    current: ComposeElementRef,
-    width: number,
-    widthMode: 0 | 1 | 2,
-    height: number,
-    heightMode: 0 | 1 | 2,
-  ): TextElementMeasurement | undefined;
-
-  function __CreateScrollView(parentComponentUniId: number, info?: ElementInfo): ScrollElementRef;
-
-  function __CreateText(parentComponentUniId: number, info?: ElementInfo): TextElementRef;
-
-  function __CreateRawText(text: string, info?: ElementInfo): RawTextElementRef;
-
-  function __CreateImage(parentComponentUniId: number, info?: ElementInfo): ImageElementRef;
-
-  function __CreateWrapperElement(parentComponentUniId: number): WrapperElementRef;
-
-  function __CreateNonElement(parentComponentUniId: number): ElementRef;
-
-  function __CreateIf(parentComponentUniId: number, info?: ElementInfo): IfElementRef;
-
-  function __CreateFor(parentComponentUniId: number, info?: ElementInfo): ForElementRef;
-
-  function __CreateBlock(parentComponentUniId: number, info?: ElementInfo): BlockElementRef;
-
-  function __CreateList(
-    parentComponentUniId: number,
-    componentAtIndex: ComponentAtIndexCallback,
-    enqueueComponent: EnqueueComponentCallback,
-    info?: ElementInfo,
-    componentAtIndexes?: ComponentAtIndexesCallback,
-  ): ListElementRef;
-
-  function __UpdateListCallbacks(
-    node: ListElementRef,
-    componentAtIndex: ComponentAtIndexCallback,
-    enqueueComponent: EnqueueComponentCallback,
-    componentAtIndexes: ComponentAtIndexesCallback,
-  ): void;
-
-  function __CreateElement(tag: string, comParentUniID: number, info?: ElementInfo): ElementRef;
-
-  function __AppendElement(parent: ElementRef, current: ElementRef): ElementRef;
-
-  function __RemoveElement(parent: ElementRef, current: ElementRef): ElementRef;
-
-  function __InsertElementBefore(parent: ElementRef, current: ElementRef, marker?: ElementRef): ElementRef;
-
-  function __InsertElementAt(
-    parent: ElementRef | ComposeElementRef,
-    current: ElementRef | ComposeElementRef,
-    index: number,
-  ): void;
-
-  function __RemoveElementsAt(
-    parent: ElementRef | ComposeElementRef,
-    index: number,
-    count: number,
-  ): void;
-
-  function __MoveElements(
-    parent: ElementRef | ComposeElementRef,
-    from: number,
-    to: number,
-    count: number,
-  ): void;
-
-  function __SwapElement(left: ElementRef, right: ElementRef): void;
-
-  function __ReplaceElement(newElement: ElementRef, oldElement: ElementRef): void;
-
-  function __ReplaceElements(parent: ElementRef, insertedChildren: ElementRef | ElementRef[] | undefined, removedChildren: ElementRef | ElementRef[] | undefined): void;
-
-  function __GetParent(current: ElementRef): ElementRef;
-
-  function __GetChildren(current: ElementRef | ComposeElementRef): ElementRef[];
-
-  function __FirstElement(current: ElementRef): ElementRef;
-
-  function __LastElement(current: ElementRef): ElementRef;
-
-  function __NextElement(node: ElementRef): ElementRef;
-
-  function __GetTag(node: ElementRef): string;
-
-  function __SetAttribute(
-    current: ElementRef | ComposeElementRef,
-    attrName: string,
-    value: any,
-  ): void;
-
-  function __AddClass(current: ElementRef, className: string): void;
-
-  function __SetClasses(current: ElementRef, className: string | undefined): void;
-
-  function __GetClasses(current: ElementRef): string[];
-
-  function __SetStaticStyle(node: ElementRef, key: number, value: unknown): void;
-
-  function __SetInlineStyles(node: ElementRef, value: unknown): void;
-
-  function __GetInlineStyle(node: ElementRef, propertyId: number): string;
-
-  function __GetInlineStyles(node: ElementRef): string;
-
-  function __SetID(node: ElementRef, id: string | null): void;
-
-  function __GetID(node: ElementRef): string;
-
-  function __SetCSSId(node: ElementRef | ElementRef[], cssId: number, entryName?: string): void;
-
-  function __AddEvent(node: ElementRef, type: string, name: string, func: string | Object | undefined): void;
-
-  function __SetEvents(node: ElementRef, events: Record<string, unknown>[] | undefined): void;
-
-  function __SetComposeModifier(
-    owner: ComposeElementRef,
-    modifier: object | null | undefined,
-  ): void;
-
-  /**
-   * Installs synchronous measure and placement callbacks on a Compose view.
-   * Requires LepusNG, layout-in-element and enableZIndex. Callback dimensions
-   * and child positions use physical pixels. Clear both callbacks with null.
-   */
-  function __SetCustomLayout(
-    owner: ComposeElementRef,
-    measure: CustomLayoutMeasureCallback,
-    place: CustomLayoutPlaceCallback,
-  ): void;
-
-  function __SetCustomLayout(
-    owner: ComposeElementRef,
-    measure: null,
-    place: null,
-  ): void;
-
-  /**
-   * Measures a direct physical layout child during its owner's measure callback.
-   * A Compose child resolves to its current mount root. Bounds use physical
-   * pixels; minima must be nonnegative, and -1 means an unbounded maximum.
-   */
-  function __MeasureElement(
-    owner: ComposeElementRef,
-    child: ElementRef | ComposeElementRef,
-    minWidth: number,
-    maxWidth: number,
-    minHeight: number,
-    maxHeight: number,
-  ): CustomLayoutSize;
-
-  /**
-   * Records a measured child's position during its owner's placement callback.
-   * Coordinates use physical pixels; zIndex must be finite. Equal zIndex values
-   * follow placement call order. Geometry is applied after the callback returns.
-   */
-  function __PlaceElement(
-    owner: ComposeElementRef,
-    child: ElementRef | ComposeElementRef,
-    x: number,
-    y: number,
-    zIndex: number,
-  ): void;
-
-  /**
-   * Invalidates an installed policy outside its measure and placement callbacks.
-   * Flush the owning tree to schedule the next layout pass.
-   */
-  function __InvalidateLayout(owner: ComposeElementRef): void;
-
-  function __GetEvent(node: ElementRef, name: string, type: string): Record<string, any>;
-
-  function __GetEvents(node: ElementRef): Record<string, Record<string, any>>;
-
-  function __AddEventListener(
-    node: ElementRef,
-    name: string,
-    callback: ElementEventCallback | string,
-    options: ElementEventListenerOptions,
-  ): void;
-
-  function __RemoveEventListener(
-    node: ElementRef,
-    name: string,
-    callback: ElementEventCallback | string,
-    options: ElementEventListenerOptions,
-  ): void;
-
-  function __RemoveEventListeners(node: ElementRef): void;
-
-  function __CreateEvent(
-    type: ElementEventType,
-    name: string,
-    options: ElementEventOptions,
-    detail: Record<string, unknown>,
-  ): ElementEventRef;
-
-  function __DispatchEvent(node: ElementRef, event: ElementEventRef): boolean;
-
-  function __StopPropagation(event: ElementEventRef): void;
-
-  function __StopImmediatePropagation(event: ElementEventRef): void;
-
-  function __AddDataset(node: ElementRef, key: string, value: unknown): void;
-
-  function __SetDataset(node: ElementRef, value: Record<string, unknown> | undefined): void;
-
-  function __GetDataset(node: ElementRef): Record<string, unknown>;
-
-  function __GetDataByKey(node: ElementRef, key: string): any;
-
-  function __GetElementUniqueID(node: ElementRef): number;
-
-  function __ElementIsEqual(left: ElementRef, right: ElementRef): boolean;
-
-  function __UpdateComponentID(node: ElementRef, id: string): void;
-
-  function __GetComponentID(node: ElementRef): string;
-
-  function __UpdateComponentInfo(
-    node: ElementRef,
-    params: {
-      componentID?: string;
-      name?: string;
-      path?: string;
-      entry?: string;
-      cssID?: number;
-      config?: Record<string, unknown>;
-    }
-  ): void;
-
-  /**
-   * Synchronously resolves mutations in an attached layout-in-element subtree.
-   * Does not trigger layout, completion callbacks, or UI submission. The caller
-   * must complete the enclosing pipeline. Pass prepareForLayout for content
-   * changed during layout that needs native measurement preparation.
-   */
-  function __ResolveElementSubtree(
-      element: ElementRef|ComposeElementRef, prepareForLayout?: boolean): void;
-
-  function __FlushElementTree(
-    element?: ElementRef,
-    options?: {
-      triggerLayout?: boolean;
-      triggerDataUpdated?: boolean;
-      operationID?: number;
-      nativeUpdateDataOrder?: number;
-      __lynx_timing_flag?: string;
-      elementID?: number;
-      reloadTemplate?: boolean;
-      listID?: number;
-      pipelineOptions?: Record<string, any>;
-      elementIDs?: number[];
-      operationIDs?: number[];
-      asyncFlush?: boolean;
-      onLayoutReady?: () => void;
-      emptyPatch?: boolean;
-    }
-  ): void;
-
-  function __AsyncResolveElement(element: ElementRef): void;
-
-  function __AsyncResolveSubtree(node: ElementRef): void
-
-  function __OnLifecycleEvent(args: any[]): void;
-
-  function _ReportError(
-    err: Error,
-    info: {
-      errorCode: number;
-    }
-  ): void;
-
-  function __ElementFromBinary(elementTemplateKey: string, parentComponentUniId: number): ElementRef[];
-
   /**
    * Create a template instance from the complete initial slot state.
    * `attributeSlots[i]` maps to `attrSlotIndex = i`.
@@ -625,27 +631,6 @@ declare global {
     uid: number,
     options?: Record<string, any> | null | undefined,
   ): ElementTemplateHandle;
-
-  /**
-   * Create a typed template instance. `childSlots[0]` is mounted as the root element's children.
-   */
-  function __CreateTypedElementTemplate(
-    tag: string,
-    attributes: Record<string, any> | null | undefined,
-    childSlots: Array<ElementTemplateHandle[] | null | undefined> | null | undefined,
-    uid: number,
-    options?: Record<string, any> | null | undefined,
-  ): ElementTemplateHandle;
-
-  /**
-   * Synchronously materialize the template instance on demand and return the element targeted by an attribute slot.
-   * Returns null if the slot is absent. Typed instances use slot 0 for their root.
-   * This does not complete pending parent mounts or layout.
-   */
-  function __GetElementByAttrSlot(
-    templateInstance: ElementTemplateHandle,
-    attributeSlotIndex: number
-  ): ElementRef | null;
 
   /**
    * Update one dynamic attribute slot on an existing compiled template instance.
@@ -688,106 +673,154 @@ declare global {
     templateInstance: ElementTemplateHandle,
   ): SerializedTemplateInstance;
 
-  function __GetTemplateParts(ele: ElementRef): Record<string, ElementRef>;
+  /**
+   * Create a typed template instance. `childSlots[0]` is mounted as the root element's children.
+   */
+  function __CreateTypedElementTemplate(
+    tag: string,
+    attributes: Record<string, any> | null | undefined,
+    childSlots: Array<ElementTemplateHandle[] | null | undefined> | null | undefined,
+    uid: number,
+    options?: Record<string, any> | null | undefined,
+  ): ElementTemplateHandle;
 
-  function __CloneElement(ele: ElementRef, options: Record<string, any>): ElementRef;
+  function __RemoveEventListeners(node: ElementRef): void;
 
-  function __IsTemplateElement(ele: ElementRef): boolean;
-
-  function __MarkTemplateElement(ele: ElementRef): void;
-
-  function __MarkPartElement(ele: ElementRef, key: string): void;
-
-  function __QuerySelector(root: ElementRef, cssSelector: string, params: SelectorParams): ElementRef;
-
-  function __QuerySelectorAll(root: ElementRef, cssSelector: string, params: SelectorParams): ElementRef[];
-
-  function __AddConfig(ele: ElementRef, key: string, value: any): void;
-
-  function __SetConfig(ele: ElementRef, config: Record<string, any>): void;
-
-  function __GetConfig(ele: ElementRef): Record<string, unknown>;
-
-  function __QueryComponent(source: string, callback?: (evalResult: DynamicComponentResult) => void): { evalResult: unknown };
-
-  function __AddInlineStyle(e: ElementRef, key: number | string, value: unknown): void;
-
-  function __GetAttributeByName(e: ElementRef, name: string): any;
-
-  function __GetAttributeNames(e: ElementRef): string[];
-
-  function __GetAttributes(e: ElementRef): Record<string, any>;
-
-  function __GetPageElement(): ElementRef;
-
-  function __InvokeUIMethod(e: ElementRef, method: string, params: Record<string, unknown>, callback: (res: { code: number; data: unknown }) => void): ElementRef[];
-
-  function __LoadLepusChunk(name: string, cfg: { chunkType: number }): void;
-
-  function __CreateGestureDetector(
-    node: ElementRef,
-    gestureID: number,
-    gestureType: number,
-    config: GestureConfig,
-    relationMap: Record<string, number[]>
+  function __InsertElementAt(
+    parent: ElementRef | ComposeElementRef,
+    current: ElementRef | ComposeElementRef,
+    index: number,
   ): void;
 
-  function __SetGestureDetector(
-    node: ElementRef,
-    gestureID: number,
-    gestureType: number,
-    config: GestureConfig,
-    relationMap: Record<string, number[]>
+  function __RemoveElementsAt(
+    parent: ElementRef | ComposeElementRef,
+    index: number,
+    count: number,
   ): void;
 
-  function __RemoveGestureDetector(node: ElementRef, gestureID: number): void;
+  function __MoveElements(
+    parent: ElementRef | ComposeElementRef,
+    from: number,
+    to: number,
+    count: number,
+  ): void;
 
-  function __SetGestureState(node: ElementRef, gestureID: number, state: number): void;
+  function __SetComposeModifier(
+    owner: ComposeElementRef,
+    modifier: object | null | undefined,
+  ): void;
 
-  function __ConsumeGesture(node: ElementRef, gestureID: number, options: Record<string, boolean>): void;
-
-  function __GeneratePipelineOptions(): Record<string, any>;
-
-  function __OnPipelineStart(pipeLineId: string, pipeLineOrigin: string): void;
-
-  function __BindPipelineIDWithTimingFlag(pipeLineId: string, timingFlag: string): void;
-
-  function __MarkTiming(pipeLineId: string, timingFlag: string): void;
-
-  function __AddTimingListener(): void;
-
-  function __SetLepusInitData(initData: Object): void;
-
-  function __GetElementByUniqueID(elementId: number): ElementRef | undefined;
-
-  function __UpdateIfNodeIndex(node: IfElementRef, ifIndex: number): void;
-
-  function __UpdateForChildCount(node: ForElementRef, childCount: number): void;
-
-  function __CreateStyleObject(styleObject: Object): StyleObjectRef;
-
-  function __SetStyleObject(elementRef: ElementRef, styleObjects: Array<Object>): void;
-
-  function __UpdateStyleObject(styleObjectRef: StyleObjectRef, styleObject: Object): void;
+  function __CreateCompose(
+    parentComponentUniId: number,
+    kind: ComposeElementKind,
+  ): ComposeElementRef;
 
   /**
-   * ElementAnimate function - controls animations on DOM elements
-   * @param element - The DOM element to animate (FiberElement reference)
-   * @param args - Animation configuration array
-   * @returns undefined
+   * Synchronously materialize the template instance on demand and return the element targeted by an attribute slot.
+   * Returns null if the slot is absent. Typed instances use slot 0 for their root.
+   * This does not complete pending parent mounts or layout.
    */
-  function __ElementAnimate(
-    element: ElementRef,
-    args: [
-      operation: AnimationOperation, // Animation operation type
-      name: string, // Animation name
-      keyframes: Keyframe[], // Array of keyframes
-      options?: AnimationTimingOptions, // Timing and configuration options
-    ] | [
-      operation: AnimationOperation.PAUSE | AnimationOperation.PLAY | AnimationOperation.CANCEL,
-      name: string, // Animation name to pause/play
-    ],
+  function __GetElementByAttrSlot(
+    templateInstance: ElementTemplateHandle,
+    attributeSlotIndex: number,
+  ): ElementRef | null;
+
+  /**
+   * Synchronously measures a detached Compose Text handle in layout-in-element mode.
+   * Width, height, and returned metrics are in logical CSS pixels, not platform layout units.
+   * Modes follow Starlight: 0 = indefinite, 1 = definite, 2 = at most.
+   * Unsupported nodes, modes, or execution contexts return undefined.
+   */
+  function __MeasureTextElement(
+    current: ComposeElementRef,
+    width: number,
+    widthMode: 0 | 1 | 2,
+    height: number,
+    heightMode: 0 | 1 | 2,
+  ): TextElementMeasurement | undefined;
+
+  /**
+   * Synchronously resolves mutations in an attached layout-in-element subtree.
+   * Does not trigger layout, completion callbacks, or UI submission. The caller
+   * must complete the enclosing pipeline. Pass prepareForLayout for content
+   * changed during layout that needs native measurement preparation.
+   */
+  function __ResolveElementSubtree(
+    element: ElementRef | ComposeElementRef,
+    prepareForLayout?: boolean,
   ): void;
 
-  function __CreateFrame(comParentUniID: number, options?: Record<string, unknown>): ElementRef;
+  /**
+   * Installs synchronous measure and placement callbacks on a Compose view.
+   * Requires LepusNG, layout-in-element and enableZIndex. Callback dimensions
+   * and child positions use physical pixels. Clear both callbacks with null.
+   */
+  function __SetCustomLayout(
+    owner: ComposeElementRef,
+    measure: CustomLayoutMeasureCallback,
+    place: CustomLayoutPlaceCallback,
+  ): void;
+
+  function __SetCustomLayout(owner: ComposeElementRef, measure: null, place: null): void;
+
+  /**
+   * Measures a direct physical layout child during its owner's measure callback.
+   * A Compose child resolves to its current mount root. Bounds use physical
+   * pixels; minima must be nonnegative, and -1 means an unbounded maximum.
+   */
+  function __MeasureElement(
+    owner: ComposeElementRef,
+    child: ElementRef | ComposeElementRef,
+    minWidth: number,
+    maxWidth: number,
+    minHeight: number,
+    maxHeight: number,
+  ): CustomLayoutSize;
+
+  /**
+   * Records a measured child's position during its owner's placement callback.
+   * Coordinates use physical pixels; zIndex must be finite. Equal zIndex values
+   * follow placement call order. Geometry is applied after the callback returns.
+   */
+  function __PlaceElement(
+    owner: ComposeElementRef,
+    child: ElementRef | ComposeElementRef,
+    x: number,
+    y: number,
+    zIndex: number,
+  ): void;
+
+  /**
+   * Invalidates an installed policy outside its measure and placement callbacks.
+   * Flush the owning tree to schedule the next layout pass.
+   */
+  function __InvalidateLayout(owner: ComposeElementRef): void;
+
+  /**
+   * Removes every adoption of this handle from the current page, preserving
+   * the order of other adopted stylesheets and the bundle's base styles.
+   * Returns false for an invalid or unadopted handle. Handles remain reusable.
+   * Existing elements are restyled on the next element-tree flush.
+   * Loaded platform fonts retain their registration/cache lifecycle.
+   */
+  function __RemoveStyleSheet(styleSheet: StyleSheetRef): boolean;
+
+  /**
+   * Removes every adoption of a loaded stylesheet from the host's attached
+   * scope, preserving the order of other sheets.
+   * @param host An element with a scope attached by `__AttachShadowRoot`.
+   * @param styleSheet The loaded stylesheet handle.
+   * @returns Whether any adoption was removed.
+   */
+  function __RemoveStyleSheet(host: ElementRef, styleSheet: StyleSheetRef): boolean;
+
+  /**
+   * Attaches a CSS style scope to the host's children. The host remains in its
+   * enclosing scope and inherited properties, including custom properties,
+   * still pass through the host.
+   * @param host The element that hosts the new scope.
+   * @returns Whether a new scope was attached.
+   */
+  function __AttachShadowRoot(host: ElementRef): boolean;
+  // END generated Fiber declarations
 }

@@ -1,0 +1,11 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementLists {
+  [Slot="8", JsName="__CreateList", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ListElementRef FiberCreateList(long long parentComponentUniId, ComponentAtIndexCallback componentAtIndex, EnqueueComponentCallback enqueueComponent, optional ElementInfo info, optional ComponentAtIndexesCallback componentAtIndexes);
+
+  [Slot="52", JsName="__UpdateListCallbacks", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberUpdateListCallbacks(ListElementRef node, ComponentAtIndexCallback componentAtIndex, EnqueueComponentCallback enqueueComponent, ComponentAtIndexesCallback componentAtIndexes);
+};
