@@ -33,20 +33,36 @@ if (is_win || is_linux) {
   }
 }
 
-# Core-side adapter. The split mobile bridge must not pull Core painting
-# objects into the Clay library. The host supplies Clay through public APIs.
+native_painting_sources = [
+  "../clay/lynx_adaptor/fragment_view_host.h",
+  "../clay/lynx_adaptor/recorded_page_clay.h",
+  "native_painting_context_clay.cc",
+  "native_painting_context_clay.h",
+  "platform_renderer_clay.cc",
+  "platform_renderer_clay.h",
+]
+
+# Statically linked consumers build the adapter with Core painting.
 lynx_core_source_set("native_painting") {
-  sources = [
-    "../clay/lynx_adaptor/recorded_page_clay.h",
-    "native_painting_context_clay.cc",
-    "native_painting_context_clay.h",
-    "platform_renderer_clay.cc",
-    "platform_renderer_clay.h",
-  ]
+  sources = native_painting_sources
   public_deps = [
     "../core/public",
-    "../core/renderer/ui_wrapper/painting",
+    "../gfx/display_list:reader_headers",
   ]
+}
+
+if (is_android) {
+  # The renderer helpers are local to the integration library. The renderer
+  # tree and event state are owned by Core.
+  lynx_core_source_set("native_painting_android") {
+    sources =
+        native_painting_sources +
+        [ "../core/renderer/ui_wrapper/painting/platform_renderer_impl.cc" ]
+    deps = [
+      "../core/public",
+      "../gfx/display_list",
+    ]
+  }
 }
 
 if (enable_unittests) {
@@ -54,11 +70,13 @@ if (enable_unittests) {
     sources = [
       "native_painting_context_clay_unittest.cc",
       "platform_renderer_clay_unittest.cc",
+      "testing_fragment_view_host.h",
     ]
     deps = [
       ":native_painting",
       "../core/renderer/dom",
       "../core/renderer/ui_wrapper/common",
+      "../core/renderer/ui_wrapper/painting",
       "../core/shell",
       "../core/shell/testing:mock_tasm_delegate_testset",
     ]

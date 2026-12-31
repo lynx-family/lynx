@@ -857,6 +857,19 @@ TEST_F_UI(ViewContextMemoryTest,
   EXPECT_EQ(view_context_->ExternalMemoryCandidateCountForTesting(), 0u);
 }
 
+TEST_F_UI(ViewContextMemoryTest, OrdinaryPaintingContextCreatesPageOnFlush) {
+  auto queue = std::make_shared<SnapshotUIOperationQueue>();
+  lynx::tasm::PaintingContextClay context(view_context_.get());
+  context.SetUIOperationQueue(queue);
+  ASSERT_NE(context.GetPlatformRef(), nullptr);
+  EXPECT_FALSE(context.GetPlatformRef()->IsNativePaintingCtxPlatformRef());
+  EXPECT_EQ(context.CastToNativeCtx(), nullptr);
+  context.CreatePaintingNode(1, "page", nullptr, false, false, 0);
+  EXPECT_EQ(view_context_->GetViewById(1), nullptr);
+  context.Flush();
+  EXPECT_EQ(view_context_->GetViewById(1), page_.get());
+}
+
 TEST_F_UI(ViewContextMemoryTest,
           ClayNodeReadyPatchingCompletesInOneUIOperationFlush) {
   auto queue = std::make_shared<SnapshotUIOperationQueue>();

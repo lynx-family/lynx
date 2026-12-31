@@ -16,6 +16,7 @@
 #include "base/include/fml/task_runner.h"
 #include "base/include/value/base_string.h"
 #include "base/include/vector.h"
+#include "core/base/lynx_export.h"
 #include "core/public/event/pseudo_status.h"
 #include "core/public/painting_ctx_platform_impl.h"
 #include "core/public/prop_bundle.h"
@@ -50,23 +51,29 @@ class NativePaintingCtxPlatformRef
       std::unique_ptr<PlatformRendererFactory> view_factory);
   ~NativePaintingCtxPlatformRef() override = default;
 
-  void Destroy();
+  static LYNX_EXPORT std::shared_ptr<NativePaintingCtxPlatformRef> Create(
+      std::unique_ptr<PlatformRendererFactory> factory);
+  LYNX_EXPORT void Destroy();
+  LYNX_EXPORT void SetMounted(int id, bool mounted);
   void ScheduleDestroyImage(int32_t image_key);
 
-  void CreatePlatformRenderer(int id, PlatformRendererType type,
-                              const fml::RefPtr<PropBundle> &init_data,
-                              const PlatformRendererInitConfig &init_config =
-                                  PlatformRendererInitConfig());
-  void CreatePlatformExtendedRenderer(
+  LYNX_EXPORT void CreatePlatformRenderer(
+      int id, PlatformRendererType type,
+      const fml::RefPtr<PropBundle> &init_data,
+      const PlatformRendererInitConfig &init_config =
+          PlatformRendererInitConfig());
+  LYNX_EXPORT void CreatePlatformExtendedRenderer(
       int id, const base::String &tag_name,
       const fml::RefPtr<PropBundle> &init_data,
       const PlatformRendererInitConfig &init_config =
           PlatformRendererInitConfig());
-  void UpdateDisplayList(int id, DisplayList &&display_list);
-  void UpdateDisplayLists(DisplayListUpdateBatch &&batch);
-  void UpdateLayoutMetrics(int id, float left, float top, float width,
-                           float height, const float *paddings,
-                           const float *margins, const float *borders);
+  LYNX_EXPORT void UpdateDisplayList(int id, DisplayList &&display_list);
+  LYNX_EXPORT void UpdateDisplayLists(DisplayListUpdateBatch &&batch);
+  LYNX_EXPORT void UpdateLayoutMetrics(int id, float left, float top,
+                                       float width, float height,
+                                       const float *paddings,
+                                       const float *margins,
+                                       const float *borders);
 
   void RemovePaintingNode(int parent, int child, int index,
                           bool is_move) override;
@@ -76,7 +83,8 @@ class NativePaintingCtxPlatformRef
   void SetRawInputEnabled(bool enabled) override;
   void SetEventScreenWidth(float screen_width) override;
   void SetPositionEventConfig(int observer_frame_rate) override;
-  void UpdateAttributes(int id, const fml::RefPtr<PropBundle> &attributes);
+  LYNX_EXPORT void UpdateAttributes(int id,
+                                    const fml::RefPtr<PropBundle> &attributes);
   void UpdateNodeReadyPatching(
       std::vector<int32_t> ready_ids, std::vector<int32_t> remove_ids,
       bool should_cache_external_memory_candidates) override;
@@ -134,7 +142,8 @@ class NativePaintingCtxPlatformRef
   // Get [x, y, width, height] in the page root's platform layout units.
   std::vector<float> GetRectToLynxView(int32_t id);
   // Update the platform event bundle of the target element.
-  void UpdatePlatformEventBundle(int32_t id, PlatformEventBundle bundle);
+  LYNX_EXPORT void UpdatePlatformEventBundle(int32_t id,
+                                             PlatformEventBundle bundle);
   // Get the platform event bundle of the target element.
   const PlatformEventBundle *GetPlatformEventBundle(int32_t id) const;
   void SetEventThroughConfig(
@@ -143,7 +152,7 @@ class NativePaintingCtxPlatformRef
   const PlatformEventThroughConfig &GetEventThroughConfig() const {
     return event_through_config_;
   }
-  void UpdateTextEventTargetRanges(
+  LYNX_EXPORT void UpdateTextEventTargetRanges(
       int32_t id, std::vector<PlatformTextEventTargetRange> ranges);
   const std::vector<PlatformTextEventTargetRange> *GetTextEventTargetRanges(
       int32_t text_sign) const {
@@ -159,7 +168,8 @@ class NativePaintingCtxPlatformRef
   bool HasScheduledEventTargetTreeUpdate() const {
     return scheduled_event_target_tree_update_.load();
   }
-  fml::RefPtr<PlatformEventTarget> ReconstructEventTargetTreeRecursively();
+  LYNX_EXPORT fml::RefPtr<PlatformEventTarget>
+  ReconstructEventTargetTreeRecursively();
   bool IsEventTargetRootDirty(int32_t root_id) const;
   std::vector<int32_t> CollectMeaningfulPaintingAreaRecords();
   // Add the target element to the exposure target map.
@@ -177,7 +187,7 @@ class NativePaintingCtxPlatformRef
   void StopExposure(const lepus::Value &options);
   void ResumeExposure();
   // Recheck positionchange targets after layout or scroll offsets change.
-  void RequestPositionChangeCheck();
+  void RequestPositionChangeCheck() override;
   // Refresh positions before input callbacks consume them.
   void DispatchPositionChangeEvents();
   int GetExposureIntervalMs() const;

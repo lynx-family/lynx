@@ -12,12 +12,28 @@
 #include "core/renderer/dom/fragment/display_list_builder.h"
 #include "core/renderer/ui_wrapper/painting/empty/painting_context_implementation.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context.h"
+#include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
+#include "core/renderer/ui_wrapper/painting/painting_context.h"
 #include "core/shell/dynamic_ui_operation_queue.h"
 #include "lynx_clay/native_painting_context_clay.h"
+#include "lynx_clay/testing_fragment_view_host.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 namespace lynx::tasm {
 namespace {
+
+struct Recorder final : DisplayListRecorder {
+  void Record(const DisplayListItem& item) override {
+    ops.push_back(item.type);
+  }
+  void Finish(bool clip_bounds) override {
+    finished = true;
+    clipped = clip_bounds;
+  }
+  std::vector<DisplayListOpType> ops;
+  bool finished = false;
+  bool clipped = false;
+};
 
 struct PageContext final : RecordedPageContext {
   fml::RefPtr<fml::TaskRunner> GetUIRunner() const override {
@@ -28,7 +44,7 @@ struct PageContext final : RecordedPageContext {
     root = std::move(renderer);
   }
   std::unique_ptr<DisplayListRecorder> CreateRecorder() const override {
-    return nullptr;
+    return std::make_unique<Recorder>();
   }
   void RequestPaint() override { ++paints; }
 
@@ -36,22 +52,30 @@ struct PageContext final : RecordedPageContext {
   int paints = 0;
 };
 
-struct Layout final : TextLayoutImpl {
-  void DispatchLayoutBefore(Element*) override {}
-  LayoutResult Measure(Element*, float, int, float, int) override {
-    return {0, 0};
-  }
-  void Align(Element*) override {}
-};
-
 class PlatformRendererClayTest : public ::testing::Test {
  protected:
+  struct EventTree : NativePaintingCtxPlatformRef {
+    using NativePaintingCtxPlatformRef::NativePaintingCtxPlatformRef;
+    int origin_queries = 0;
+    bool GetRootLocation(int32_t, CoordinateSpace, float location[2]) override {
+      ++origin_queries;
+      location[0] = location[1] = 0;
+      return true;
+    }
+  };
+  inline static std::weak_ptr<EventTree> event_tree;
   void SetUp() override {
     fml::MessageLoop::EnsureInitializedForCurrentThread();
     auto runner = fml::MessageLoop::GetCurrent().GetTaskRunner();
     context = CreateNativePaintingContextClay(
-        std::make_unique<PaintingContextPlatformImpl>(), nullptr,
-        std::make_unique<Layout>(), page_context);
+        std::make_shared<StubFragmentViewHost>(), nullptr, nullptr,
+        page_context,
+        [](std::unique_ptr<PlatformRendererFactory> factory)
+            -> std::shared_ptr<NativePaintingCtxPlatformRef> {
+          auto tree = std::make_shared<EventTree>(std::move(factory));
+          event_tree = tree;
+          return tree;
+        });
     queue = std::make_shared<shell::DynamicUIOperationQueue>(base::ALL_ON_UI,
                                                              runner);
     context->SetUIOperationQueue(queue);
@@ -78,6 +102,8 @@ TEST_F(PlatformRendererClayTest, PropertyUpdatesRetainContentAndResources) {
       kRootId, DisplayListBuilder().DrawImage(image, 0).Opacity(0.8f).Build());
   context->Flush();
   ASSERT_EQ(page_context->paints, 1);
+  const auto* recording = root->GetRecording();
+  ASSERT_NE(recording, nullptr);
   EXPECT_FLOAT_EQ(root->GetOpacity(), 0.8f);
   EXPECT_EQ(root->GetDisplayList().GetSubtreePropertiesSize(), 0u);
   EXPECT_FALSE(image->HasOneRef());
@@ -93,12 +119,29 @@ TEST_F(PlatformRendererClayTest, PropertyUpdatesRetainContentAndResources) {
   context->Flush();
   EXPECT_EQ(page_context->paints, 2);
   EXPECT_EQ(root->GetDisplayList().GetContentItemsData(), items);
+  EXPECT_EQ(root->GetDisplayList().GetRecorder(), recording);
   EXPECT_FLOAT_EQ(root->GetOpacity(), 0.5f);
   ASSERT_NE(root->GetFilter(), nullptr);
   EXPECT_FLOAT_EQ(root->GetFilter()->data.filter.amount, 4.f);
 
-  native->UpdateDisplayList(kRootId, DisplayListBuilder().Fill(1).Build());
+  native->UpdateDisplayList(
+      kRootId, DisplayListBuilder()
+                   .Begin(kRootId, PlatformRendererType::kPage, 0, 0, 1, 1)
+                   .Fill(1)
+                   .End()
+                   .MarkRootNeedClipBounds()
+                   .Build());
   context->Flush();
+  EXPECT_EQ(root->GetRecording(), nullptr);
+  const auto* replacement =
+      static_cast<const Recorder*>(root->GetDisplayList().GetRecorder());
+  ASSERT_NE(replacement, nullptr);
+  EXPECT_TRUE(replacement->finished);
+  EXPECT_TRUE(replacement->clipped);
+  EXPECT_EQ(replacement->ops,
+            (std::vector<DisplayListOpType>{DisplayListOpType::kBegin,
+                                            DisplayListOpType::kFill,
+                                            DisplayListOpType::kEnd}));
   EXPECT_TRUE(image->HasOneRef());
   EXPECT_FLOAT_EQ(root->GetOpacity(), 0.5f);
   ASSERT_NE(root->GetFilter(), nullptr);
@@ -113,9 +156,21 @@ TEST_F(PlatformRendererClayTest, DrawViewOrderSurvivesPropertyOnlyUpdates) {
     native->UpdateDisplayList(
         kRootId,
         DisplayListBuilder().DrawView(1, 0, 0).DrawView(2, 3, 4).Build());
-    native->UpdateDisplayList(1, DisplayListBuilder().Fill(1).Build());
+    native->UpdateDisplayList(
+        1, DisplayListBuilder()
+               .Begin(1, PlatformRendererType::kView, 0, 0, 1, 1)
+               .Fill(1)
+               .End()
+               .Build());
   }
   context->Flush();
+  const auto* recording =
+      static_cast<const Recorder*>(page_context->root->GetRecording());
+  ASSERT_NE(recording, nullptr);
+  EXPECT_TRUE(recording->finished);
+  EXPECT_EQ(recording->ops,
+            (std::vector<DisplayListOpType>{DisplayListOpType::kDrawView,
+                                            DisplayListOpType::kDrawView}));
   const auto& children = page_context->root->Children();
   ASSERT_EQ(children.size(), 2u);
   auto* overlay = static_cast<PlatformRendererClay*>(children[1].get());
@@ -137,14 +192,22 @@ TEST_F(PlatformRendererClayTest, DrawViewOrderSurvivesPropertyOnlyUpdates) {
   EXPECT_EQ(children[0].get(), overlay);
   EXPECT_EQ(page_context->paints, paints + 1);
 
-  native->UpdateDisplayList(
-      kRootId, DisplayListBuilder()
-                   .Begin(kRootId, PlatformRendererType::kPage, 0, 0, 0, 0)
-                   .End()
-                   .Build());
+  auto hidden = DisplayListBuilder()
+                    .Begin(kRootId, PlatformRendererType::kPage, 0, 0, 0, 0)
+                    .End()
+                    .Build();
+  hidden.MarkRootHidden();
+  native->UpdateDisplayList(kRootId, std::move(hidden));
   context->Flush();
   EXPECT_TRUE(children.empty());
   EXPECT_TRUE(page_context->root->GetDisplayList().SubLayers().empty());
+  EXPECT_TRUE(page_context->root->GetDisplayList().RootHidden());
+  const auto* hidden_recording =
+      static_cast<const Recorder*>(page_context->root->GetRecording());
+  ASSERT_NE(hidden_recording, nullptr);
+  EXPECT_EQ(hidden_recording->ops,
+            (std::vector<DisplayListOpType>{DisplayListOpType::kBegin,
+                                            DisplayListOpType::kEnd}));
 }
 
 TEST_F(PlatformRendererClayTest,
@@ -167,10 +230,59 @@ TEST_F(PlatformRendererClayTest,
   EXPECT_EQ(state->is_on_tree, false);
 }
 
+TEST_F(PlatformRendererClayTest, ScrollKeepsTheSameNativeHitTestTree) {
+  constexpr int list = 11, item = 12;
+  native->CreatePlatformRenderer(list, PlatformRendererType::kList, nullptr);
+  native->UpdateDisplayList(
+      kRootId, DisplayListBuilder()
+                   .Begin(kRootId, PlatformRendererType::kPage, 0, 0, 100, 100)
+                   .DrawView(list, 0, 0)
+                   .End()
+                   .Build());
+  native->UpdateDisplayList(
+      list, DisplayListBuilder()
+                .Begin(list, PlatformRendererType::kList, 0, 0, 100, 50)
+                .Begin(item, PlatformRendererType::kView, 0, 60, 20, 20)
+                .Fill(0xff00ff00)
+                .End()
+                .End()
+                .Build());
+  const auto events = event_tree.lock();
+  native->UpdatePlatformEventBundle(
+      item, PlatformEventBundle({}, {PlatformEventName::kPositionChange}));
+  context->Flush();
+  auto& loop = fml::MessageLoop::GetCurrent();
+  loop.RunExpiredTasksNow();
+  const int origin_queries = events->origin_queries;
+  const auto tree = events->EnsureEventTargetTree(kRootId);
+  ASSERT_TRUE(tree);
+  float point[2] = {10, 40};
+  auto target = tree->HitTest(point);
+  ASSERT_TRUE(target);
+  EXPECT_EQ(target->Sign(), list);
+  ASSERT_EQ(page_context->root->Children().size(), 1u);
+  // Simulate the platform publishing its offset, followed by the engine's
+  // scroll-state notification. Hit testing reads the live renderer state.
+  page_context->root->Children()[0]->UpdateScrollOffset(0, 30);
+  PaintingContext painting(std::move(context));
+  painting.SetUIOperationQueue(queue);
+  painting.ApplyListScrollState(list, 0, 30, 100, 100, true);
+  painting.Flush();
+  loop.RunExpiredTasksNow();
+  EXPECT_GT(events->origin_queries, origin_queries);
+  EXPECT_EQ(tree, events->EnsureEventTargetTree(kRootId));
+  target = tree->HitTest(point);
+  ASSERT_TRUE(target);
+  EXPECT_EQ(target->Sign(), item);
+}
+
 TEST_F(PlatformRendererClayTest, RetainedRendererDoesNotKeepPageAlive) {
+  const auto stale_ref = context->GetPlatformRef();
   auto renderer = fml::Ref(page_context->root.get());
   std::weak_ptr<PageContext> binding = page_context;
   context.reset();
+  EXPECT_TRUE(event_tree.expired());
+  EXPECT_FALSE(stale_ref->IsNativePaintingCtxPlatformRef());
   page_context.reset();
   EXPECT_TRUE(binding.expired());
   renderer->UpdateDisplayList(DisplayListBuilder().Fill(1).Build());

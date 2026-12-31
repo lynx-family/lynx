@@ -13,6 +13,7 @@
 #include "build/build_config.h"
 #include "clay/fml/logging.h"
 #include "clay/gfx/shared_image/shared_image_sink.h"
+#include "clay/lynx_adaptor/fragment_view_host.h"
 #include "clay/lynx_adaptor/layout_context_clay.h"
 #include "clay/lynx_adaptor/painting_context_clay.h"
 #include "clay/lynx_adaptor/perf_controller_clay.h"
@@ -31,10 +32,12 @@ namespace tasm {
 UIDelegateClay::UIDelegateClay(
     clay::ViewContext* view_context,
     std::unique_ptr<lynx::runtime::NativeModuleFactory> module_factory,
-    std::shared_ptr<base::VSyncMonitorPlatformImpl> vsync_monitor_platform_impl)
+    std::shared_ptr<base::VSyncMonitorPlatformImpl> vsync_monitor_platform_impl,
+    ClayFragmentPaintingContextFactory fragment_painting_context_factory)
     : view_context_(view_context),
       module_factory_(std::move(module_factory)),
-      vsync_monitor_platform_impl_(std::move(vsync_monitor_platform_impl)) {
+      vsync_monitor_platform_impl_(std::move(vsync_monitor_platform_impl)),
+      fragment_painting_context_factory_(fragment_painting_context_factory) {
   event_dispatcher_ = std::make_unique<clay::LynxEventDispatcher>();
   view_context->SetEventDelegate(event_dispatcher_.get());
 }
@@ -76,8 +79,23 @@ void UIDelegateClay::PreloadFont(const std::string& font_family,
       font_family, {src}, sync);
 }
 
+void UIDelegateClay::SetFragmentPaintingContextFactory(
+    ClayFragmentPaintingContextFactory factory) {
+  fragment_painting_context_factory_ = factory;
+}
+
 std::unique_ptr<PaintingCtxPlatformImpl>
 UIDelegateClay::CreatePaintingContext() {
+#ifdef ENABLE_SKITY
+  fragment_host_.reset();
+  if (fragment_painting_context_factory_) {
+    painting_context_ = nullptr;
+    auto host = CreateFragmentViewHost(view_context_);
+    fragment_host_ = host;
+    return fragment_painting_context_factory_(
+        std::move(host), CreateRecordedPageClay(*view_context_->GetPageView()));
+  }
+#endif
   auto painting_context = std::make_unique<PaintingContextClay>(view_context_);
 #if ENABLE_CLAY_INSPECTOR
   auto ref = std::static_pointer_cast<PaintingContextClayRef>(
@@ -160,6 +178,10 @@ void UIDelegateClay::OnLynxCreate(
           static_cast<PaintingContextClayRef*>(ref.get());
       painting_context_ref->SetPerfController(perf_controller_);
     }
+  }
+  if (auto host = fragment_host_.lock()) {
+    host->BindProxies(list_engine_proxy, engine_proxy, runtime_proxy,
+                      perf_controller_);
   }
   if (layout_context_) {
     layout_context_->SetEngineProxy(engine_proxy);

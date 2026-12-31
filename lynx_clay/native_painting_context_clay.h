@@ -6,23 +6,29 @@
 #define LYNX_CLAY_NATIVE_PAINTING_CONTEXT_CLAY_H_
 
 #include <memory>
+#include <utility>
 
 #include "clay/lynx_adaptor/recorded_page_clay.h"
-#include "core/public/painting_ctx_platform_impl.h"
-#include "core/renderer/ui_wrapper/painting/platform_renderer.h"
+#include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 
 namespace lynx::tasm {
 
-// Wrap the context created by the Clay delegate, keeping its component ref and
-// proxy bindings intact. The host supplies a fresh binding for each page and
-// must detach the previous binding before reusing the page. A null factory
-// selects the page-bound PlatformRendererClayFactory. The shell binds the UI
-// operation queue before painting. Image painting is not available yet.
 std::unique_ptr<PaintingCtxPlatformImpl> CreateNativePaintingContextClay(
-    std::unique_ptr<PaintingCtxPlatformImpl> clay_context,
+    std::shared_ptr<FragmentViewHost> components,
     std::unique_ptr<PlatformRendererFactory> renderer_factory,
     std::unique_ptr<TextLayoutImpl> text_layout,
-    std::shared_ptr<RecordedPageContext> page_context);
+    std::shared_ptr<RecordedPageContext> page_context,
+    decltype(&NativePaintingCtxPlatformRef::Create) create_tree =
+        &NativePaintingCtxPlatformRef::Create);
+
+// Factory passed to the Clay delegate on Android and iOS.
+inline std::unique_ptr<PaintingCtxPlatformImpl>
+CreateClayFragmentPaintingContext(
+    std::shared_ptr<FragmentViewHost> components,
+    std::shared_ptr<RecordedPageContext> page_context) {
+  return CreateNativePaintingContextClay(std::move(components), nullptr,
+                                         nullptr, std::move(page_context));
+}
 
 }  // namespace lynx::tasm
 

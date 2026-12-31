@@ -19,6 +19,8 @@ class PageView;
 
 namespace lynx::tasm {
 
+class FragmentViewHost;
+class PaintingCtxPlatformImpl;
 class DisplayListRecorder;
 
 // Borrowed on the UI thread while Clay builds a frame. Core owns the tree.
@@ -49,6 +51,11 @@ class RecordedPageContext {
  private:
   std::atomic_bool attached_{true};
 };
+
+using ClayFragmentPaintingContextFactory =
+    std::unique_ptr<PaintingCtxPlatformImpl> (*)(
+        std::shared_ptr<FragmentViewHost>,
+        std::shared_ptr<RecordedPageContext>);
 
 // Only the root renderer installs the layer provider on the UI thread.
 std::shared_ptr<RecordedPageContext> CreateRecordedPageClay(
