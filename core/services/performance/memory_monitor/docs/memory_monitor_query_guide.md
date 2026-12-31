@@ -1,6 +1,6 @@
 # Memory Monitor Query Guide
 
-Applies to `schema_version=13` and the memory events below.
+Page-event queries use schema 14; global-event queries use schema 13.
 The standard event UI recipes use top-level property filters, grouping,
 aggregates, and arithmetic **between aggregate results**. They do not require
 bitwise operations, cross-event joins, or custom row-wise expressions.
@@ -38,14 +38,23 @@ updates, not event triggers or forced GC.
 
 ### Page event: `lynxsdk_performance_entry_memory_v2`
 
-The page schedule starts when the monitor handles the first completed
-`loadBundle` pipeline. This anchor differs from Q3 residency, which starts at
-page creation.
+Page schema 14 starts one phase at the first `loadBundleEnd` and a second at the
+first completed `pipeline/loadBundle`. Completion state is observed on the report
+thread. Q1 early summaries require a Shell lifetime strictly greater than 1000ms,
+measured from creation to logical exit. Q2 scheduled rows are eligible from
+the first observation. Q3 residency continues to start at page creation.
+
+For historical 5s comparisons, select schema 13 with `scheduled_offset_ms=5000`.
+For schema 14 select `has_first_load_complete=1 AND phase_offset_ms=5000`.
+Keep `report_kind=scheduled` in both queries. Early-summary percentiles use
+different baselines: schema 14 also includes observations before completion
+and can include instances that exit without completing.
 
 | Carrier | Reporting time | Per-instance rule |
 | --- | --- | --- |
-| `scheduled` | 0, 1, 2, 3, 5, 8, 12, 16, 20, 40, 60, 120, 300, 600, 1800 seconds after the anchor | Selected processes only; the 0s observation is immediate and each planned point is attempted at most once, up to 15 events |
-| `scheduled` with `has_early_usage_summary=1` | Normally the 20s observation; if delayed, the first planned callback that actually reaches 20s | Selected processes publish the summary once alongside that point's current-memory fields |
+| `scheduled`, `has_first_load_complete=0` | 0, 1, 2, 3, 5, 8 seconds after template end, until completion | Up to six rows in selected processes |
+| `scheduled`, `has_first_load_complete=1` | 0, 1, 2, 3, 5, 8, 12, 16, 20, 40, 60, 120, 300, 600, 1800 seconds after completion | Up to 15 rows in the same processes |
+| `scheduled` with `has_early_usage_summary=1` | Normally the completion phase's 20s observation; if delayed, the first planned callback that actually reaches 20s | Selected processes publish the summary once alongside that point's current-memory fields |
 | `early_summary` with `has_early_usage_summary=1` | At the same window boundary when scheduled delivery is disabled, or at monitor destruction if still pending | Summarize saved observations once; no extra measurement or current-memory/offset fields |
 
 Planned-point rules:
@@ -59,13 +68,19 @@ Planned-point rules:
 - `current_page_memory_bytes` is emitted on scheduled rows and sums all
   available page records. Missing MTS/BTS contributions remain absent from
   that sum rather than invalidating the row.
-- A page without a first-load anchor has no page schedule or summary, but can
+- A page without a template-end anchor has no page schedule or summary, but can
   participate in global accounting and residency.
 
 Early-summary rules:
 
-- The window covers the first 20s after the anchor, shortened to logical exit
-  for a short page. Its duration is clamped to 0–20000ms.
+- Combine up to six observations before completion and nine afterward, each with
+  equal weight. Target duration sums actual phase durations capped at 8s and 20s.
+  A gap after the initial 8s contributes neither time nor readings.
+- Select `has_early_usage_summary=1 AND has_first_load_complete=0` for instances
+  exiting without completion. The summary is pending until normal teardown.
+- `first_load_complete_delay_ms` on completed rows measures the full delay.
+  After completion, `scheduled_offset_ms = min(delay,8000) + phase_offset_ms`.
+  For fixed-offset distributions filter on completion state and `phase_offset_ms`.
 - At destruction, Shell's saved exit time bounds the summary when available;
   otherwise destruction time is used. Shell then flushes queued page events.
 - Only early planned observations enter the equal-weight total/BTS/MTS means
@@ -155,7 +170,7 @@ See the [global design](./memory_monitor_reporting_design.md), and the
 | --- | --- |
 | Page event | `lynxsdk_performance_entry_memory_v2` |
 | Global events | `lynxsdk_memory_process`, `lynxsdk_memory_page`, `lynxsdk_memory_page_residency`, `lynxsdk_memory_page_residual`, `lynxsdk_memory_persistence`, `lynxsdk_memory_vm_stat`, `lynxsdk_memory_vm_quickjs`, `lynxsdk_memory_mts_pool` |
-| Version | `schema_version=13` |
+| Version | Page: 14; global: 13 |
 | Cohort | Fix SDK/build, date range, platform, experiment, and source configuration |
 | Event deduplication | Provided by the data platform; no monitor-owned deduplication fields |
 | Timer cohort | Encoded by production of the page, residual, VM-stat, and sampled QuickJS events |
@@ -304,13 +319,15 @@ can use either carrier depending on the scheduled-delivery decision.
 
 - Short-page comparison: add `early_window_target_duration_ms < 5000`.
   A 3-second high-memory page is not scaled by 3/20.
-- Complete-window comparison: require target duration=20000 and an emitted mean.
+- Complete-window comparison: require an emitted mean, completion, and target duration equal to 20000 + min(first_load_complete_delay_ms, 8000). With simple filters, use delay >= 8000 and target duration = 28000 for the full two-phase cohort.
 - Quality: compare summaries with an emitted mean against all received summary
   rows after platform deduplication.
 
 A page with 0s/1s values of 100/200MiB that ends at 1.5s contributes 150MiB.
-A page ending before 1s with one 240MiB observation contributes 240MiB, without
-estimating later memory. Bytes assigned to Unknown or unavailable runtime
+A page reaching template end at age 800ms and exiting at age 1200ms can
+contribute its single 240MiB observation. The same page exiting at age 1000ms
+contributes its scheduled row when selected and skips the early summary.
+Bytes assigned to Unknown or unavailable runtime
 sources can reduce the page's value; see Q10 and keep runtime cohorts fixed.
 
 This metric is a distribution of instance means. It is not P95 of all raw
@@ -327,17 +344,16 @@ AND early_sample_peak_memory_bytes EXISTS
 
 Group by `page_key`, calculate `PCT95(early_sample_peak_memory_bytes)`, and sort
 descending. P50/P90/P99 can use the same field. Divide by 1048576 for MiB.
-Each instance contributes one maximum across its due early observations at
-0, 1, 2, 3, 5, 8, 12, 16, and 20s. Do not restrict `report_kind`; full-window
+Each instance contributes one maximum across the due early points of both phases. Do not restrict `report_kind`; full-window
 summaries use either the 20s scheduled row or a standalone `early_summary`.
 
 Keep UI/runtime dimensions and target-duration cohorts fixed as in Q1.1. For
-the complete window, require `early_window_target_duration_ms = 20000`.
+a complete two-phase cohort using fixed filters, require completion, delay >= 8000 and target duration = 28000.
 Short pages contribute the maximum of the planned points before exit; missing
 due points omit the peak. Include measured zeros.
 
 This is the peak of sampled caches: transients between points or before the
-first-load-completion anchor can be missed. Longer observed windows provide
+template-end anchor can be missed. Longer observed windows provide
 more opportunities to observe a high value. Later scheduled rows and teardown
 values do not enter this peak.
 
@@ -413,7 +429,8 @@ Use `lynxsdk_performance_entry_memory_v2`:
 
 ```text
 report_kind = scheduled
-AND scheduled_offset_ms = 5000
+AND has_first_load_complete = 1
+AND phase_offset_ms = 5000
 ```
 
 Group by `page_key` and calculate AVG/PCT95 of `current_page_memory_bytes`.
@@ -459,7 +476,8 @@ For supported QuickJS MTS/BTS rows:
 
 ```text
 report_kind = scheduled
-AND scheduled_offset_ms = 5000
+AND has_first_load_complete = 1
+AND phase_offset_ms = 5000
 AND mts_context_type = 1
 AND bts_runtime_type = "quickjs"
 ```
@@ -486,9 +504,10 @@ display separate MTS and BTS P95s.
 Use `lynxsdk_performance_entry_memory_v2` with:
 
 ```text
-schema_version = 13
+schema_version = 14
 AND report_kind = scheduled
-AND scheduled_offset_ms = 5000
+AND has_first_load_complete = 1
+AND phase_offset_ms = 5000
 AND lynx_ui_memory_enabled = 1
 AND current_graphics_bytes EXISTS
 ```

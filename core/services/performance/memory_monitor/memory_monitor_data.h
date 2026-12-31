@@ -22,6 +22,7 @@ namespace tasm {
 namespace performance {
 
 inline constexpr int32_t kMemoryEventSchemaVersion = 13;
+inline constexpr int32_t kPageMemoryEventSchemaVersion = 14;
 
 inline int64_t MemoryNowMs() {
   return fml::TimePoint::Now().ToEpochDelta().ToMilliseconds();
@@ -97,16 +98,23 @@ struct MTSRuntimePoolState {
   std::string page_key;
 };
 
-// Offsets from first loadBundle completion, independent of visibility.
+// The first six offsets run from loadBundleEnd. First load completion restarts
+// the full plan. Both phases contribute to one per-instance early summary.
 // Each point is attempted at most once; missed points are not backfilled.
 // Residency uses page creation + 10min instead of this sampling anchor.
 inline constexpr std::array<int64_t, 15> kPageMemoryOffsetsMs = {
     0,     1000,  2000,  3000,   5000,   8000,   12000,  16000,
     20000, 40000, 60000, 120000, 300000, 600000, 1800000};
 inline constexpr size_t kEarlyMemorySampleCount = 9;
+inline constexpr size_t kBeforeLoadCompleteSampleCount = 6;
+inline constexpr int64_t kBeforeLoadCompleteWindowMs =
+    kPageMemoryOffsetsMs[kBeforeLoadCompleteSampleCount - 1];
 inline constexpr int64_t kEarlyMemoryWindowMs =
     kPageMemoryOffsetsMs[kEarlyMemorySampleCount - 1];
-static_assert(kEarlyMemorySampleCount <= std::numeric_limits<uint32_t>::digits);
+inline constexpr size_t kCombinedEarlySampleCount =
+    kBeforeLoadCompleteSampleCount + kEarlyMemorySampleCount;
+static_assert(kCombinedEarlySampleCount <=
+              std::numeric_limits<uint32_t>::digits);
 
 // Equal-weight statistics over the early scheduled points only. Neither
 // producer callbacks nor teardown values may enter this accumulator. A short
@@ -122,7 +130,7 @@ struct EarlyMemorySamples {
   int32_t count{0};
 
   void Observe(int64_t bytes, int index) {
-    if (index < 0 || static_cast<size_t>(index) >= kEarlyMemorySampleCount)
+    if (index < 0 || static_cast<size_t>(index) >= kCombinedEarlySampleCount)
       return;
     const uint32_t bit = 1u << index;
     if (attempted_mask & bit) return;

@@ -205,8 +205,9 @@ LynxShell::LynxShell(base::ThreadStrategyForRendering strategy,
   LOGI("LynxShell create, this:" << this);
   tasm::performance::GlobalMemoryMonitor::GetInstance().OnInstanceCreated(
       instance_id_, tasm::performance::MemoryNowMs(),
-      [disabled = !enable_runtime_](auto& state) {
+      [disabled = !enable_runtime_, destroyed = is_destroyed_](auto& state) {
         state.bts_disabled = disabled;
+        state.shell_destroyed = destroyed;
       });
   page_options_.SetInstanceID(instance_id_);
   ui_operation_queue_->SetPageOptions(page_options_);
@@ -527,13 +528,12 @@ void LynxShell::ReattachLynxEngineWrapper(LynxEngineWrapper* engine_wrapper) {
 }
 
 void LynxShell::Destroy() {
-  if (is_destroyed_) {
+  if (is_destroyed_->exchange(true)) {
     return;
   }
+  const auto memory_exit_time = tasm::performance::MemoryNowMs();
   LOGI("LynxShell Destroy, this:" << this);
 
-  is_destroyed_ = true;
-  const auto memory_exit_time = tasm::performance::MemoryNowMs();
   tasm::performance::GlobalMemoryMonitor::GetInstance().OnInstanceDestroyed(
       instance_id_, memory_exit_time);
 
@@ -823,7 +823,7 @@ void LynxShell::AttachRuntime() {
 }
 
 void LynxShell::StartJsRuntime() {
-  if (!is_destroyed_ && start_js_runtime_task_ != nullptr && runtime_actor_) {
+  if (!IsDestroyed() && start_js_runtime_task_ != nullptr && runtime_actor_) {
     TRACE_EVENT(LYNX_TRACE_CATEGORY, LYNX_SHELL_START_JS_RUNTIME);
     runtime_actor_->ActAsync(std::move(start_js_runtime_task_));
   }
@@ -831,7 +831,7 @@ void LynxShell::StartJsRuntime() {
 
 #ifdef OS_ANDROID
 void LynxShell::PageOutJSRuntimeMemory() {
-  if (!is_destroyed_ && runtime_actor_) {
+  if (!IsDestroyed() && runtime_actor_) {
     runtime_actor_->ActAsync([](std::unique_ptr<BTSRuntime>& runtime) {
       auto* js_runtime = runtime->GetJSRuntimeWeak().Lock();
       if (js_runtime) {
@@ -851,7 +851,7 @@ void LynxShell::DestroyRuntime(int32_t instance_id,
       instance_id);
 }
 
-bool LynxShell::IsDestroyed() { return is_destroyed_; }
+bool LynxShell::IsDestroyed() { return is_destroyed_->load(); }
 
 void LynxShell::ResetNativeUpdateDataOrderForLoad(
     const std::shared_ptr<tasm::PipelineOptions>& pipeline_options) {
@@ -1187,28 +1187,28 @@ void LynxShell::LoadLynxML(
 }
 
 void LynxShell::MarkDirty() {
-  if (is_destroyed_) {
+  if (IsDestroyed()) {
     return;
   }
   ui_operation_queue_->MarkDirty();
 }
 
 void LynxShell::Flush() {
-  if (is_destroyed_) {
+  if (IsDestroyed()) {
     return;
   }
   ui_operation_queue_->Flush();
 }
 
 void LynxShell::ForceFlush() {
-  if (is_destroyed_) {
+  if (IsDestroyed()) {
     return;
   }
   ui_operation_queue_->ForceFlush();
 }
 
 void LynxShell::SetEnableUIFlush(bool enable_ui_flush) {
-  if (is_destroyed_) {
+  if (IsDestroyed()) {
     return;
   }
   LOGI("LynxShell SetEnableUIFlush:" << enable_ui_flush);

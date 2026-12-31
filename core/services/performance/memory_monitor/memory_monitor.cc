@@ -38,9 +38,18 @@ constexpr char kBytesKey[] = "bytes";
 constexpr char kCountsKey[] = "counts";
 constexpr char kVMTypeKey[] = "vm_type";
 constexpr char kInstanceIdKey[] = "instance_id";
+constexpr int64_t kMinEarlySummaryLifetimeMs = 1000;
 constexpr auto kGraphicsRefreshInterval = fml::TimeDelta::FromSeconds(5);
 constexpr auto kMemoryTraceGraphicsRefreshInterval =
     fml::TimeDelta::FromSeconds(1);
+
+uint32_t DuePointsMask(size_t count, int64_t duration_ms) {
+  uint32_t mask = 0;
+  for (size_t i = 0; i < count && kPageMemoryOffsetsMs[i] <= duration_ms; ++i) {
+    mask |= 1u << i;
+  }
+  return mask;
+}
 
 bool IsMemoryTracing() {
 #if ENABLE_TRACE_PERFETTO
@@ -461,7 +470,7 @@ void MemoryMonitor::AddCommonProps(report::MoveOnlyEvent& event) {
   // - MTS and page-attributed BTS can still be absent because an engine does
   //   not expose them. Use mts_context_type and bts_runtime_type for those
   //   cohorts instead of treating absent records as a separate validity state.
-  event.SetProps("schema_version", kMemoryEventSchemaVersion);
+  event.SetProps("schema_version", kPageMemoryEventSchemaVersion);
   event.SetProps("lynx_ui_memory_enabled", GetSettings().lynx_ui.enabled != 0);
 }
 
@@ -472,37 +481,64 @@ void MemoryMonitor::UpdateSummaryPageKey(const std::string& page_key) {
   }
 }
 
-void MemoryMonitor::OnFirstLoadComplete() {
-  // Establish one page-memory anchor. Creation-based residency was already
-  // enrolled by GlobalMemoryMonitor and is unaffected by load/reload timing.
+void MemoryMonitor::OnLoadBundleEnd() {
+  // Start at template end even if the page never finishes its load pipeline.
   if (!Enable() || instance_id_ < 0 || anchor_at_ms_ >= 0) return;
-  auto* state = global_->GetAliveInstanceState(instance_id_);
+  StartSampling(MemoryNowMs());
+}
+
+void MemoryMonitor::OnFirstLoadComplete() {
+  if (anchor_at_ms_ < 0 || first_load_complete_delay_ms_ >= 0) return;
+  StartSampling(MemoryNowMs());
+}
+
+InstanceState* MemoryMonitor::GetSamplingState(int64_t now_ms) {
+  auto* state = global_->ResolveInstancePageKey(instance_id_,
+                                                /*allow_retry=*/true, now_ms);
+  // Destroy marks the Shell before recording logical exit. Check after
+  // reading the sample timestamp, even if reporter cleanup is still queued.
+  if (state && state->shell_destroyed && state->shell_destroyed->load()) {
+    return nullptr;
+  }
+  return state;
+}
+
+void MemoryMonitor::StartSampling(int64_t now_ms) {
+  auto* state = GetSamplingState(now_ms);
   if (!state) return;
-  // A standalone runtime can create its controller before the page exists.
-  // Bind before saving the summary so later page-key updates reach it.
-  state->memory_monitor = this;
-  anchor_at_ms_ = MemoryNowMs();
-  sample_timer_ = std::make_unique<fml::OneshotTimer>(
-      report::EventTrackerPlatformImpl::GetReportTaskRunner());
-  ReportScheduled(0, anchor_at_ms_);
+  if (anchor_at_ms_ >= 0) {
+    first_load_complete_delay_ms_ = now_ms - anchor_at_ms_;
+    sample_timer_->Stop();
+  } else {
+    // A standalone runtime can create its controller before the page exists.
+    state->memory_monitor = this;
+    created_at_ms_ = state->created_at_ms;
+    sample_timer_ = std::make_unique<fml::OneshotTimer>(
+        report::EventTrackerPlatformImpl::GetReportTaskRunner());
+  }
+  anchor_at_ms_ = now_ms;
+  ReportScheduled(0, now_ms, *state);
   next_sample_ = 1;
   ScheduleNext();
 }
 
 void MemoryMonitor::ScheduleNext() {
-  if (!sample_timer_ || next_sample_ >= kPageMemoryOffsetsMs.size()) return;
+  const auto limit = first_load_complete_delay_ms_ < 0
+                         ? kBeforeLoadCompleteSampleCount
+                         : kPageMemoryOffsetsMs.size();
+  if (!sample_timer_ || next_sample_ >= limit) return;
   const auto target = anchor_at_ms_ + kPageMemoryOffsetsMs[next_sample_];
   sample_timer_->Start(
       fml::TimeDelta::FromMilliseconds(
           std::max<int64_t>(1, target - MemoryNowMs())),
-      [this] {
+      [this, limit] {
         const auto now = MemoryNowMs();
         const auto index = next_sample_++;
         // Report the pending point at its actual callback time, then skip
         // further elapsed deadlines. Never backfill.
         // Visibility/app state do not pause the plan or extend its window.
-        ReportScheduled(index, now);
-        while (next_sample_ < kPageMemoryOffsetsMs.size() &&
+        if (!ReportScheduled(index, now)) return;
+        while (next_sample_ < limit &&
                anchor_at_ms_ + kPageMemoryOffsetsMs[next_sample_] <= now) {
           ++next_sample_;
         }
@@ -523,13 +559,13 @@ report::MoveOnlyEvent MemoryMonitor::BuildIdentityEvent(
   // page_id when nonempty, otherwise the platform-defined URL fallback.
   // The output deliberately uses a different key from host common page_id.
   //
-  // Offsets use reporter receipt of the first loadBundle completion, not
-  // actualFMP or page creation. The monotonic anchor itself is not uploaded.
+  // Both phase anchors use reporter receipt. Their absolute monotonic
+  // timestamps stay local.
   // Use telemetry wall-clock metadata for date cohorts, allowing for delay.
   //
   // Engine types explain capability differences; unknown/-1 must not be
-  // interpreted as "no engine". End summaries retain the anchor's engine
-  // metadata even when their fallback page key is replaced by a host ID.
+  // interpreted as "no engine". End summaries retain the latest phase
+  // anchor's engine metadata even when a host ID replaces their fallback key.
   report::MoveOnlyEvent event;
   event.Reserve(64);
   event.SetName("lynxsdk_performance_entry_memory_v2");
@@ -548,15 +584,29 @@ report::MoveOnlyEvent MemoryMonitor::BuildIdentityEvent(
   return event;
 }
 
+void MemoryMonitor::AddLoadCompletionProps(report::MoveOnlyEvent& event) const {
+  event.SetProps("has_first_load_complete", first_load_complete_delay_ms_ >= 0);
+  if (first_load_complete_delay_ms_ >= 0) {
+    event.SetProps("first_load_complete_delay_ms",
+                   first_load_complete_delay_ms_);
+  }
+}
+
 report::MoveOnlyEvent MemoryMonitor::BuildPageEvent(
     const PageMemoryUsage& usage, const InstanceState& state, size_t index) {
-  // Fixed-age queries select one scheduled_offset_ms and aggregate
-  // current_page_memory_bytes by page_key. The total is the sum of records
-  // available to this page; missing MTS/BTS contributions are intentionally
-  // left as a lower value and can be filtered using the runtime fields.
+  // Fixed-age queries select one completion state and phase_offset_ms, then
+  // aggregate current_page_memory_bytes by page_key. The total is the sum of
+  // records available to this page; missing MTS/BTS contributions are
+  // intentionally left as a lower value and can be filtered using the runtime
+  // fields.
   auto event = BuildIdentityEvent(state, usage.bts_shared);
+  AddLoadCompletionProps(event);
   event.SetProps("report_kind", "scheduled");
-  event.SetProps("scheduled_offset_ms", kPageMemoryOffsetsMs[index]);
+  const auto offset = kPageMemoryOffsetsMs[index];
+  const auto prefix = std::clamp<int64_t>(first_load_complete_delay_ms_, 0,
+                                          kBeforeLoadCompleteWindowMs);
+  event.SetProps("phase_offset_ms", offset);
+  event.SetProps("scheduled_offset_ms", prefix + offset);
   // BTS is either a private heap or this page's tracked slot in a shared
   // QuickJS VM, never a copy of the whole shared heap.
   event.SetProps("current_element_count", usage.element_count);
@@ -601,54 +651,67 @@ void MemoryMonitor::AddSampleProps(report::MoveOnlyEvent& event,
 void MemoryMonitor::AddEarlySummary(report::MoveOnlyEvent& event,
                                     int64_t target) {
   if (summary_published_) return;
-  // target=min(logical page end-anchor, kEarlyMemoryWindowMs), clamped at zero.
-  // Normal publication uses the full window. target determines which plan
-  // points are due. It is neither a weight nor a denominator for the mean.
-  // A full-window target says the window was capped, not that page lifetime
-  // was exactly that duration; it can have lived for much longer.
-  //
-  // Compare rows with an emitted early_sample_mean_memory_bytes against all
-  // received unique summaries to measure planned-point coverage. Runtime and
-  // lynx_ui_memory_enabled remain independent query dimensions.
   summary_published_ = true;  // Failure also consumes the one-summary budget.
   event.SetProps("has_early_usage_summary", true);
-  event.SetProps("early_window_target_duration_ms", target);
-  uint32_t required = 0;
-  for (size_t i = 0; i < kEarlyMemorySampleCount; ++i) {
-    if (kPageMemoryOffsetsMs[i] <= target) {
-      required |= 1u << i;
-    }
+  uint32_t required;
+  if (first_load_complete_delay_ms_ >= 0) {
+    // At the exact transition deadline, keep an already observed pre-load
+    // point. If completion ran first, its 0ms observation takes over.
+    constexpr auto before_mask = (1u << kBeforeLoadCompleteSampleCount) - 1;
+    required = DuePointsMask(kBeforeLoadCompleteSampleCount,
+                             first_load_complete_delay_ms_ - 1) |
+               (early_.attempted_mask & before_mask) |
+               (DuePointsMask(kEarlyMemorySampleCount, target)
+                << kBeforeLoadCompleteSampleCount);
+    target +=
+        std::min(first_load_complete_delay_ms_, kBeforeLoadCompleteWindowMs);
+  } else {
+    required = DuePointsMask(kBeforeLoadCompleteSampleCount, target);
   }
+  event.SetProps("early_window_target_duration_ms", target);
   AddSampleProps(event, early_, "memory", required);
   AddSampleProps(event, early_bts_, "bts_attributed", required);
   AddSampleProps(event, early_mts_, "mts_heap", required);
   summary_identity_ = {};  // No end-of-page event is needed after publication.
 }
 
-void MemoryMonitor::ReportScheduled(size_t index, int64_t now_ms) {
-  auto* state = global_->ResolveInstancePageKey(instance_id_,
-                                                /*allow_retry=*/true, now_ms);
+bool MemoryMonitor::ReportScheduled(size_t index, int64_t now_ms) {
+  auto* state = GetSamplingState(now_ms);
   if (!state) {
     // Untracked pages can already be erased by the single exit notification.
     // Stop rather than treating a missing page as eligible for more samples.
     if (sample_timer_) sample_timer_->Stop();
     next_sample_ = kPageMemoryOffsetsMs.size();
-    return;
+    return false;
   }
+  ReportScheduled(index, now_ms, *state);
+  return true;
+}
+
+void MemoryMonitor::ReportScheduled(size_t index, int64_t now_ms,
+                                    InstanceState& state) {
 #if ENABLE_TRACE_PERFETTO
   GlobalMemoryMonitor::TracePageMetadata(
-      instance_id_, *state, index == 0 ? "first_load" : "scheduled");
+      instance_id_, state,
+      index == 0 && first_load_complete_delay_ms_ < 0 ? "template_load"
+                                                      : "scheduled");
 #endif
   const auto usage = RefreshMemoryUsage();
+  const bool load_complete = first_load_complete_delay_ms_ >= 0;
   if (index == 0) {
-    summary_identity_ = BuildIdentityEvent(*state, usage.bts_shared);
+    summary_identity_ = BuildIdentityEvent(state, usage.bts_shared);
   }
-  if (index < kEarlyMemorySampleCount && !summary_published_) {
-    ObserveEarly(usage, static_cast<int>(index));
+  if (index < (load_complete ? kEarlyMemorySampleCount
+                             : kBeforeLoadCompleteSampleCount) &&
+      !summary_published_) {
+    ObserveEarly(
+        usage,
+        static_cast<int>(index +
+                         (load_complete ? kBeforeLoadCompleteSampleCount : 0)));
   }
-  const bool publish_summary =
-      !summary_published_ && (index == kEarlyMemorySampleCount - 1 ||
-                              now_ms - anchor_at_ms_ >= kEarlyMemoryWindowMs);
+  const bool publish_summary = load_complete && !summary_published_ &&
+                               (index == kEarlyMemorySampleCount - 1 ||
+                                now_ms - anchor_at_ms_ >= kEarlyMemoryWindowMs);
   if (!GetSettings().page_scheduled.enabled) {
     // Sample event delivery only: every early observation still contributes.
     // Preserve the summary even when its scheduled carrier is suppressed.
@@ -657,7 +720,7 @@ void MemoryMonitor::ReportScheduled(size_t index, int64_t now_ms) {
     }
     return;
   }
-  auto event = BuildPageEvent(usage, *state, index);
+  auto event = BuildPageEvent(usage, state, index);
   if (publish_summary) {
     // Publish even when a delayed runner skipped the window's last point:
     // missing points still invalidate the summary, never backfill them.
@@ -669,15 +732,22 @@ void MemoryMonitor::ReportScheduled(size_t index, int64_t now_ms) {
 }
 
 void MemoryMonitor::ReportPendingSummary(int64_t end_at_ms) {
-  if (anchor_at_ms_ < 0 || summary_published_) return;
+  if (anchor_at_ms_ < 0 || summary_published_ ||
+      end_at_ms - created_at_ms_ <= kMinEarlySummaryLifetimeMs) {
+    return;
+  }
   // Do not query GlobalMemoryMonitor, records, slots or engine state here.
   // Only the saved key can have been upgraded since scheduled sampling.
   auto event = std::move(summary_identity_);
+  AddLoadCompletionProps(event);
   event.SetProps("report_kind", "early_summary");
   // No exit memory measurement is made. End time only bounds the due plan.
   // Crashes or forced termination may never run this path.
-  AddEarlySummary(event, std::clamp<int64_t>(end_at_ms - anchor_at_ms_, 0,
-                                             kEarlyMemoryWindowMs));
+  const auto window = first_load_complete_delay_ms_ < 0
+                          ? kBeforeLoadCompleteWindowMs
+                          : kEarlyMemoryWindowMs;
+  AddEarlySummary(event,
+                  std::clamp<int64_t>(end_at_ms - anchor_at_ms_, 0, window));
   EnqueueEvent(std::move(event));
 }
 

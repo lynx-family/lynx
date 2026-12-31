@@ -1,6 +1,6 @@
 # Memory Monitor Event Property Reference
 
-Applies to `schema_version=13`. The page event keeps its `_v2` name. The global
+Applies to page schema 14 and global schema 13. The page event keeps its `_v2` name. The global
 snapshot has been split into analysis-specific events whose names intentionally
 have no `_v2` suffix.
 
@@ -219,7 +219,7 @@ eligible.
 | `mts_pool_heap_bytes_weighted` | double | Heap multiplied by P. |
 | `mts_pool_heap_selection_weight` | double | Heap denominator P, always emitted with heap fields. |
 
-## Page event: `lynxsdk_performance_entry_memory_v2` - 24 fixed properties plus UI categories
+## Page event: `lynxsdk_performance_entry_memory_v2`
 
 Page events have two carriers: `scheduled` observations and an `early_summary`
 emitted at destruction if the summary is still pending. Scheduled delivery
@@ -230,15 +230,18 @@ standalone `early_summary`. Planned points and early statistics are unchanged.
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `schema_version` | int32 | Event schema version, currently 13. |
+| `schema_version` | int32 | Event schema version, currently 14. |
 | `lynx_ui_memory_enabled` | int32 | Whether Lynx UI memory collection is enabled. |
 | `page_key` | string | Host page ID or URL fallback. |
 | `mts_context_type` | int32 | MTS runtime context. |
-| `bts_group_id` | string | Page's BTS business group from `InstanceState`, empty when unavailable. Saved early summaries retain the first-load value. |
+| `bts_group_id` | string | Page's BTS business group from `InstanceState`, empty when unavailable. Standalone summaries use the group at first load completion, or at template end if the page exits before completion. |
 | `bts_runtime_type` | string | BTS engine type. |
 | `bts_shared` | int32 | Whether BTS is shared. |
 | `report_kind` | string | `scheduled` or `early_summary`. |
-| `scheduled_offset_ms` | double | Planned observation offset; scheduled rows only. |
+| `has_first_load_complete` | int32 | 1 once the report thread receives the first completed load pipeline; on exit summaries it records final state. |
+| `first_load_complete_delay_ms` | double | Actual delay from template end to completion; only present after completion. |
+| `phase_offset_ms` | double | Planned offset from the current phase start; scheduled rows only. |
+| `scheduled_offset_ms` | double | Before completion: phase offset. After completion: min(completion delay, 8000) + phase offset. Scheduled rows only. |
 | `current_element_count` | int32 | Current Element count from the same memory snapshot as `current_element_bytes`. Scheduled rows only. |
 | `current_element_bytes` | double | Current Element memory. |
 | `current_mts_heap_bytes` | double | Current measured MTS heap. |
@@ -247,9 +250,9 @@ standalone `early_summary`. Planned points and early statistics are unchanged.
 | `current_graphics_bytes` | double | Current memory of graphics categories after shared-owner deduplication; a subset of UI memory. Scheduled rows only. |
 | `current_page_memory_bytes` | double | Sum of all available page records. |
 | `has_early_usage_summary` | int32 | Whether the row carries the unique early summary. |
-| `early_window_target_duration_ms` | double | Summary target duration, clamped to 0-20000ms. |
+| `early_window_target_duration_ms` | double | Combined early duration: up to 8000ms before completion plus up to 20000ms after it; excludes the waiting gap. |
 | `early_sample_mean_memory_bytes` | double | Q1.1 equal-weight mean of due early observations when complete. |
-| `early_sample_peak_memory_bytes` | double | Q1.2 maximum of due early observations at 0/1/2/3/5/8/12/16/20s when complete. |
+| `early_sample_peak_memory_bytes` | double | Q1.2 maximum of due early observations from both phases when complete. |
 | `early_sample_mean_bts_attributed_bytes` | double | Q1.3 equal-weight mean of page-attributed BTS bytes over the same complete early observations. |
 | `early_sample_peak_bts_attributed_bytes` | double | Q1.4 maximum page-attributed BTS bytes over the same complete early observations. |
 | `early_sample_mean_mts_heap_bytes` | double | Q1.5 equal-weight mean of MTS heap bytes over the same complete early observations. |

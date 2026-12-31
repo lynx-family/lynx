@@ -29,6 +29,7 @@
 #include "core/runtime/lepus/tasks/lepus_callback_manager.h"
 #include "core/services/event_report/event_tracker.h"
 #include "core/services/event_report/event_tracker_platform_impl.h"
+#include "core/services/performance/memory_monitor/global_memory_monitor.h"
 #include "core/services/performance/memory_monitor/memory_monitor.h"
 #include "core/services/performance/memory_monitor/memory_record.h"
 #include "core/services/timing_handler/timing_constants.h"
@@ -242,6 +243,23 @@ class LynxShellTest : public ::testing::Test {
   TasmMediator* tasm_mediator_ = nullptr;
   std::shared_ptr<fml::AutoResetWaitableEvent> arwe_;
 };
+
+TEST_F(LynxShellTest, MemorySamplesSeeShellExitBeforeReporterCleanup) {
+  const auto id = shell_->GetInstanceId();
+  auto runner = tasm::report::EventTrackerPlatformImpl::GetReportTaskRunner();
+  fml::AutoResetWaitableEvent resume;
+  runner->PostTask([&resume, id] {
+    resume.Wait();
+    auto* state = tasm::performance::GlobalMemoryMonitor::GetInstance()
+                      .GetAliveInstanceState(id);
+    ASSERT_NE(state, nullptr);
+    ASSERT_NE(state->shell_destroyed, nullptr);
+    EXPECT_TRUE(state->shell_destroyed->load());
+  });
+  shell_->Destroy();
+  resume.Signal();
+  runner->PostSyncTask([] {});
+}
 
 TEST_F(LynxShellTest, CachedEngineReceivesUIMemoryRefreshWithoutTemplateLoad) {
   LynxEngineWrapper cached_engine;

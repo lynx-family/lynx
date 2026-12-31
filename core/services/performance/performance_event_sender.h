@@ -31,6 +31,7 @@ class PerformanceEventSender {
       std::shared_ptr<pub::PubValueFactory> value_factory)
       : value_factory_(std::move(value_factory)) {}
   virtual ~PerformanceEventSender() = default;
+  virtual void OnLoadBundleEnd() {}
   // Called when a performance event occurs.
   // This is a pure virtual function and must be implemented by derived classes.
   // @param entry A unique pointer to a pub::Value object containing the
