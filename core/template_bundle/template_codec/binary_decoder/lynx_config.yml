@@ -708,7 +708,7 @@ enableUIOperationOptimize:
   readNative: true
   author: nhsprite
   since: '2.16'
-  deprecated: '4.4'
+  deprecated: '4.6'
   supportPlatform:
     - Android
     - HarmonyOS
@@ -1303,7 +1303,7 @@ enableUnifiedGestureHandler:
   defaultValue: 'true'
   valueType: bool
   author: AdrianLCA
-  since: '4.4'
+  since: '4.6'
   supportPlatform:
     - Android
     - HarmonyOS
@@ -1738,7 +1738,7 @@ enableIntersectionObserverInitialRatioCompatibility:
     - iOS
   export: true
 enableRawInput:
-  description: Enables exclusive platform touch ownership and platform lifecycle and focus notifications for an Android or HarmonyOS Fragment Layer Rendering page. This setting is fixed when the page is initialized. When enabled, the Page receives standard touch events with raw-input metadata and named CustomEvents for lifecycle and focus changes. When disabled, the page keeps ordinary platform touch handling. Adding or removing event listeners does not change this setting.
+  description: Enables exclusive platform touch ownership and platform lifecycle and focus notifications for an Android, iOS, or HarmonyOS Fragment Layer Rendering page. This setting is fixed when the page is initialized. When enabled, the Page receives standard touch events with raw-input metadata and named CustomEvents for lifecycle and focus changes. When disabled, the page keeps ordinary platform touch handling. Adding or removing event listeners does not change this setting.
   defaultValue: 'false'
   valueType: bool
   author: hexionghui
@@ -1746,6 +1746,7 @@ enableRawInput:
   supportPlatform:
     - Android
     - HarmonyOS
+    - iOS
   export: true
 enableMultiTouch:
   description: Controls whether Lynx touch events carry multi-finger state instead of collapsing to single-touch behavior. When enabled, touch events include information for multiple active fingers; when disabled, runtime keeps the single-touch event model.
