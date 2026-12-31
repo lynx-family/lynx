@@ -70,7 +70,11 @@ class MockDelegate : public clay::RenderDelegate {
                ? uitest_->find_view_by_id_callback_(view_id)
                : nullptr;
   }
-  ShadowNode* FindShadowNodeById(int node_id) override { return nullptr; }
+  ShadowNode* FindShadowNodeById(int node_id) override {
+    return uitest_->find_shadow_node_by_id_callback_
+               ? uitest_->find_shadow_node_by_id_callback_(node_id)
+               : nullptr;
+  }
 
   void RegisterDrawableImage(
       std::shared_ptr<DrawableImage> drawable_image) override {}
