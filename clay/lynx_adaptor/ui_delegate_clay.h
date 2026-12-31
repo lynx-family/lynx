@@ -16,6 +16,8 @@
 
 #include "base/include/fml/memory/weak_ptr.h"
 #include "clay/lynx_adaptor/lynx_event_dispatcher.h"
+#include "clay/lynx_adaptor/recorded_page_clay.h"
+#include "clay/public/clay.h"
 #include "core/public/lynx_resource_loader.h"
 #include "core/public/ui_delegate.h"
 
@@ -27,7 +29,7 @@ class ViewContext;
 namespace lynx {
 namespace tasm {
 
-class PaintingContextClay;
+class ClayViewOperations;
 class LayoutContextClay;
 class PerfControllerClay;
 
@@ -37,8 +39,12 @@ class UIDelegateClay : public UIDelegate {
       clay::ViewContext* view_context,
       std::unique_ptr<lynx::runtime::NativeModuleFactory> module_factory,
       std::shared_ptr<base::VSyncMonitorPlatformImpl>
-          vsync_monitor_platform_impl = nullptr);
+          vsync_monitor_platform_impl = nullptr,
+      ClayFragmentPaintingContextFactory fragment_painting_context_factory =
+          nullptr);
   ~UIDelegateClay() override;
+  CLAY_EXPORT void SetFragmentPaintingContextFactory(
+      ClayFragmentPaintingContextFactory factory);
 
   std::unique_ptr<PaintingCtxPlatformImpl> CreatePaintingContext() override;
   std::unique_ptr<LayoutCtxPlatformImpl> CreateLayoutContext() override;
@@ -120,13 +126,11 @@ class UIDelegateClay : public UIDelegate {
   std::unique_ptr<runtime::NativeModuleFactory> module_factory_;
   std::shared_ptr<base::VSyncMonitorPlatformImpl> vsync_monitor_platform_impl_;
   std::unique_ptr<clay::LynxEventDispatcher> event_dispatcher_;
-  // Save a PaintingContextClay raw pointer to set the LynxEngineProxy and
-  // LynxRuntimeProxy objects after the Lynx instance is created.
-  // Its lifecycle is managed by Lynx.
-  PaintingContextClay* painting_context_ = nullptr;
+  std::weak_ptr<ClayViewOperations> component_operations_;
   LayoutContextClay* layout_context_ = nullptr;
   std::shared_ptr<PerfControllerClay> perf_controller_;
   std::optional<bool> platform_enable_fluency_monitor_;
+  ClayFragmentPaintingContextFactory fragment_painting_context_factory_;
 };
 
 }  // namespace tasm

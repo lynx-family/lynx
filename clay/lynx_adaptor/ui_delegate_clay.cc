@@ -31,10 +31,12 @@ namespace tasm {
 UIDelegateClay::UIDelegateClay(
     clay::ViewContext* view_context,
     std::unique_ptr<lynx::runtime::NativeModuleFactory> module_factory,
-    std::shared_ptr<base::VSyncMonitorPlatformImpl> vsync_monitor_platform_impl)
+    std::shared_ptr<base::VSyncMonitorPlatformImpl> vsync_monitor_platform_impl,
+    ClayFragmentPaintingContextFactory fragment_painting_context_factory)
     : view_context_(view_context),
       module_factory_(std::move(module_factory)),
-      vsync_monitor_platform_impl_(std::move(vsync_monitor_platform_impl)) {
+      vsync_monitor_platform_impl_(std::move(vsync_monitor_platform_impl)),
+      fragment_painting_context_factory_(fragment_painting_context_factory) {
   event_dispatcher_ = std::make_unique<clay::LynxEventDispatcher>();
   view_context->SetEventDelegate(event_dispatcher_.get());
 }
@@ -76,17 +78,26 @@ void UIDelegateClay::PreloadFont(const std::string& font_family,
       font_family, {src}, sync);
 }
 
+void UIDelegateClay::SetFragmentPaintingContextFactory(
+    ClayFragmentPaintingContextFactory factory) {
+  fragment_painting_context_factory_ = factory;
+}
+
 std::unique_ptr<PaintingCtxPlatformImpl>
 UIDelegateClay::CreatePaintingContext() {
-  auto painting_context = std::make_unique<PaintingContextClay>(view_context_);
+  auto components = std::make_shared<ClayViewOperations>(view_context_);
+  component_operations_ = components;
 #if ENABLE_CLAY_INSPECTOR
-  auto ref = std::static_pointer_cast<PaintingContextClayRef>(
-      painting_context->GetPlatformRef());
-  ref->BindCompositingSource(view_context_->weak_from_this(),
-                             compositing_host_query_);
+  components->ClayRef().BindCompositingSource(view_context_->weak_from_this(),
+                                              compositing_host_query_);
 #endif
-  painting_context_ = painting_context.get();
-  return painting_context;
+  if (fragment_painting_context_factory_) {
+    if (auto page = components->CreateRecordedPageContext()) {
+      return fragment_painting_context_factory_(std::move(components),
+                                                std::move(page));
+    }
+  }
+  return std::make_unique<PaintingContextClay<>>(std::move(components));
 }
 
 std::unique_ptr<LayoutCtxPlatformImpl> UIDelegateClay::CreateLayoutContext() {
@@ -150,16 +161,11 @@ void UIDelegateClay::OnLynxCreate(
     perf_controller_->SetEnableFluencyMonitor(
         platform_enable_fluency_monitor_.value());
   }
-  if (painting_context_) {
-    painting_context_->SetListEngineProxy(list_engine_proxy);
-    painting_context_->SetEngineProxy(engine_proxy);
-    painting_context_->SetRuntimeProxy(runtime_proxy);
-    auto ref = painting_context_->GetPlatformRef();
-    if (ref) {
-      auto* painting_context_ref =
-          static_cast<PaintingContextClayRef*>(ref.get());
-      painting_context_ref->SetPerfController(perf_controller_);
-    }
+  if (auto components = component_operations_.lock()) {
+    components->SetListEngineProxy(list_engine_proxy);
+    components->SetEngineProxy(engine_proxy);
+    components->SetRuntimeProxy(runtime_proxy);
+    components->ClayRef().SetPerfController(perf_controller_);
   }
   if (layout_context_) {
     layout_context_->SetEngineProxy(engine_proxy);

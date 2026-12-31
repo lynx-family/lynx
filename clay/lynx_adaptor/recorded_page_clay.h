@@ -13,13 +13,11 @@
 #include "base/include/fml/memory/weak_ptr.h"
 #include "base/include/fml/task_runner.h"
 
-namespace clay {
-class PageView;
-}
-
 namespace lynx::tasm {
 
+class ClayViewOperations;
 class DisplayListRecorder;
+class PaintingCtxPlatformImpl;
 
 // Borrowed on the UI thread while Clay builds a frame. Core owns the tree.
 class RecordedLayerClay {
@@ -50,9 +48,10 @@ class RecordedPageContext {
   std::atomic_bool attached_{true};
 };
 
-// Only the root renderer installs the layer provider on the UI thread.
-std::shared_ptr<RecordedPageContext> CreateRecordedPageClay(
-    clay::PageView& page);
+using ClayFragmentPaintingContextFactory =
+    std::unique_ptr<PaintingCtxPlatformImpl> (*)(
+        std::shared_ptr<ClayViewOperations>,
+        std::shared_ptr<RecordedPageContext>);
 
 }  // namespace lynx::tasm
 

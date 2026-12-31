@@ -8,7 +8,6 @@
 
 #include "base/include/fml/synchronization/waitable_event.h"
 #include "core/base/threading/task_runner_manufactor.h"
-#include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 #include "core/services/trace/service_trace_event_def.h"
 
 namespace lynx {
@@ -270,8 +269,7 @@ void PaintingContext::ApplyListScrollState(int32_t container_id, float scroll_x,
                                        content_width, content_height,
                                        cmp_managed);
     if (platform_ref->IsNativePaintingCtxPlatformRef()) {
-      static_cast<NativePaintingCtxPlatformRef*>(platform_ref.get())
-          ->RequestPositionChangeCheck();
+      platform_ref->RequestPositionChangeCheck();
     }
   });
 }
