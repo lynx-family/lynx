@@ -460,11 +460,9 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
     if (frame_timings_recorder) {
       frame_timings_recorder->RecordFrameTime(FrameTimingKey::kRasterStart);
     }
-    RasterStatus raster_status = compositor_frame->Raster(
-        layer_tree, ignore_raster_cache, damage.get(),
-        Color::kTransparent().Value(), [&] {
-          frame->Prepare(damage ? damage->GetBufferDamage() : std::nullopt);
-        });
+    RasterStatus raster_status =
+        compositor_frame->Raster(layer_tree, ignore_raster_cache, damage.get(),
+                                 Color::kTransparent().Value(), frame.get());
     if (frame_timings_recorder) {
       frame_timings_recorder->RecordFrameTime(FrameTimingKey::kRasterEnd);
       const auto timestamp =
@@ -480,9 +478,13 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
         }
       });
     }
-    if (raster_status == RasterStatus::kFailed) {
-      return raster_status;
-    }
+    auto fail_frame = [this] {
+      // Keep the tree for redraw. Its paint regions may no longer describe
+      // the back buffer after a preparation or submission failure.
+      if (last_layer_tree_) last_layer_tree_->paint_region_map().clear();
+      return RasterStatus::kFailed;
+    };
+    if (raster_status == RasterStatus::kFailed) return fail_frame();
 
     SurfaceFrame::SubmitInfo submit_info;
     // TODO (https://github.com/flutter/flutter/issues/105596):  // NOLINT
@@ -508,15 +510,18 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
         frame_timings_recorder->RecordFrameTime(
             FrameTimingKey::kSubmitFrameStart);
       }
-      compositor_service_->SubmitFrame(surface_->GetContextPtr(),
-                                       std::move(frame),
-                                       std::move(compositor_state));
+      if (!compositor_service_->SubmitFrame(surface_->GetContextPtr(),
+                                            std::move(frame),
+                                            std::move(compositor_state))) {
+        raster_status = RasterStatus::kFailed;
+      }
       if (frame_timings_recorder) {
         frame_timings_recorder->RecordFrameTime(
             FrameTimingKey::kSubmitFrameEnd);
       }
     }
     compositor_context_->raster_cache().EndFrame();
+    if (raster_status == RasterStatus::kFailed) return fail_frame();
     if (frame_timings_recorder) {
       frame_timings_recorder->RecordRasterEnd(
           &compositor_context_->raster_cache());

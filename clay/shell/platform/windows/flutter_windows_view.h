@@ -93,6 +93,15 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate,
 
   void SetDamageRegion(const clay::Rect& region);
 
+  static void ConfigureBackBuffer(SurfaceFrame::FramebufferInfo& info,
+                                  FlutterWindowsView* view) {
+    if (!view || !view->surface_ || !view->surface_->IsValid()) {
+      info.back_buffer_ready.emplace();
+    } else if (const auto& ready = view->surface_->back_buffer_ready()) {
+      info.back_buffer_ready = ready;
+    }
+  }
+
   void SetPresentDamageRegion(const clay::Rect& region);
 
   std::optional<clay::Rect> GetDamageRegion();

@@ -20,6 +20,7 @@
 #include "clay/flow/layers/layer_tree.h"
 #include "clay/flow/layers/opacity_layer.h"
 #include "clay/flow/raster_cache.h"
+#include "clay/flow/surface_frame.h"
 #include "clay/flow/testing/mock_layer.h"
 #include "clay/gfx/animation/transition_manager.h"
 #include "clay/gfx/paint.h"
@@ -162,6 +163,14 @@ class LayerTreeRasterTest : public ::testing::Test {
                                  false, true);
   }
 
+  SurfaceFrame MakeSurfaceFrame(const SurfaceFrame::FramebufferInfo& info) {
+    return {surface_,
+            info,
+            [](SurfaceFrame&, GrCanvas*) { return true; },
+            [](const SurfaceFrame::SubmitInfo&) { return true; },
+            {kFrameSize, kFrameSize}};
+  }
+
   void ExpectPixel(int x, int y, SkColor color) {
     SkPixmap pixels;
     ASSERT_TRUE(surface_->peekPixels(&pixels));
@@ -186,6 +195,80 @@ class LayerTreeRasterTest : public ::testing::Test {
   sk_sp<SkSurface> surface_;
   CompositorContext context_;
 };
+
+TEST_F(LayerTreeRasterTest, FailedPreparationPreservesPixelsUntilNextDraw) {
+  LayerTree tree({kFrameSize, kFrameSize}, 1.0f);
+  SetRootWithChild(tree, MakeRect(skity::Rect::MakeWH(8, 8), SK_ColorRED));
+  auto frame = AcquireFrame();
+  ASSERT_TRUE(frame);
+  frame->canvas()->clear(SK_ColorGREEN);
+  int attempts = 0;
+  SurfaceFrame::FramebufferInfo info;
+  auto ready = std::make_shared<bool>(true);
+  info.back_buffer_ready = ready;
+  for (bool destroy_target : {false, true}) {
+    auto failed_frame = MakeSurfaceFrame(info);
+    if (destroy_target) ready.reset();
+    failed_frame.SetPreparedCallback([&](auto damage) {
+      ++attempts;
+      EXPECT_EQ(damage, skity::Rect::MakeWH(kFrameSize, kFrameSize));
+      // The target never confirms the binding.
+    });
+    FrameDamage damage;
+    EXPECT_EQ(frame->Raster(tree, false, &damage, SK_ColorWHITE, &failed_frame),
+              RasterStatus::kFailed);
+    EXPECT_FALSE(failed_frame.Prepare(std::nullopt));
+    EXPECT_FALSE(failed_frame.Encode());
+    EXPECT_FALSE(failed_frame.Submit());
+    ExpectPixel(4, 4, SK_ColorGREEN);
+    ExpectPixel(20, 20, SK_ColorGREEN);
+  }
+  EXPECT_EQ(attempts, 1);
+
+  frame.reset();
+  frame = AcquireFrame();
+  ASSERT_TRUE(frame);
+  tree.paint_region_map().clear();
+  FrameDamage retry;
+  retry.SetPreviousLayerTree(&tree);
+  EXPECT_EQ(frame->Raster(tree, false, &retry, SK_ColorWHITE),
+            RasterStatus::kSuccess);
+  EXPECT_EQ(retry.GetBufferDamage(),
+            skity::Rect::MakeWH(kFrameSize, kFrameSize));
+  ExpectPixel(4, 4, SK_ColorRED);
+  ExpectPixel(20, 20, SK_ColorWHITE);
+}
+
+TEST_F(LayerTreeRasterTest, UnchangedTreePreparesAndSubmitsEmptyDamage) {
+  LayerTree previous({kFrameSize, kFrameSize}, 1);
+  previous.set_root_layer(std::make_shared<ContainerLayer>());
+  FrameDamage initial_damage;
+  initial_damage.ComputeClipRect(previous, false);
+  LayerTree current({kFrameSize, kFrameSize}, 1);
+  current.set_root_layer(std::make_shared<ContainerLayer>());
+  auto frame = AcquireFrame();
+  ASSERT_TRUE(frame);
+  frame->canvas()->clear(SK_ColorGREEN);
+  int preparations = 0;
+  auto ready = std::make_shared<bool>(false);
+  for (bool has_back_buffer : {false, true}) {
+    SurfaceFrame::FramebufferInfo info;
+    if (has_back_buffer) info.back_buffer_ready = ready;
+    auto target = MakeSurfaceFrame(info);
+    target.SetPreparedCallback([&](auto damage) {
+      ++preparations;
+      EXPECT_EQ(damage, skity::Rect::MakeEmpty());
+      *ready = true;
+    });
+    FrameDamage damage;
+    damage.SetPreviousLayerTree(&previous);
+    ASSERT_EQ(frame->Raster(current, true, &damage, SK_ColorWHITE, &target),
+              RasterStatus::kSuccess);
+    EXPECT_TRUE(target.Submit());
+    ExpectPixel(4, 4, SK_ColorGREEN);
+  }
+  EXPECT_EQ(preparations, 2);
+}
 
 TEST_F(LayerTreeRasterTest, PartialRepaintPreservesRasterCacheContents) {
   const auto target = skity::Rect::MakeLTRB(28, 5, 36, 15);

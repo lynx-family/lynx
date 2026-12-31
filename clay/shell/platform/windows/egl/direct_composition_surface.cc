@@ -115,10 +115,13 @@ bool DirectCompositionSurface::Initialize() {
   }
 
   is_valid_ = true;
+  back_buffer_ready_ = std::make_shared<bool>(false);
   return true;
 }
 
 bool DirectCompositionSurface::Destroy() {
+  if (back_buffer_ready_) *back_buffer_ready_ = false;
+  back_buffer_ready_.reset();
   // Ensure the surface is not current before destroying it.
   const bool result = ::eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE,
                                        EGL_NO_CONTEXT) == EGL_TRUE;
@@ -249,22 +252,27 @@ std::optional<clay::Rect> DirectCompositionSurface::GetDamageRegion() const {
 }
 
 void DirectCompositionSurface::SetDamageRegion(const clay::Rect& region) {
+  if (!back_buffer_ready_) return;
   clay::Rect full_rect(size_);
   clay::Rect logical_damage_rect =
       NormalizeDamageRect(region, full_rect, first_swap_ || !swap_chain_);
   if (logical_damage_rect.IsEmpty()) {
     // Nothing will be painted. Leave the swap chain and its buffer ages alone.
+    *back_buffer_ready_ = true;
     return;
   }
 
-  if (!SetDrawRectangle(logical_damage_rect)) {
+  *back_buffer_ready_ = SetDrawRectangle(logical_damage_rect) && MakeCurrent();
+  if (!*back_buffer_ready_) {
+    if (real_surface_ || draw_texture_) {
+      ReleaseDrawTexture(true /* will_discard */);
+    }
+    pending_swap_rect_.reset();
+    pending_present_damage_region_.reset();
+    InvalidateBufferAge();
     return;
   }
   pending_swap_rect_ = logical_damage_rect;
-  if (::eglMakeCurrent(display_, GetHandle(), GetHandle(), context_) !=
-      EGL_TRUE) {
-    WINDOWS_LOG_EGL_ERROR;
-  }
 }
 
 void DirectCompositionSurface::SetPresentDamageRegion(
@@ -438,6 +446,7 @@ bool DirectCompositionSurface::SetDrawRectangle(const clay::Rect& rectangle) {
     hr = dcomp_root_visual_->SetContent(swap_chain_.Get());
     if (FAILED(hr)) {
       FML_LOG(ERROR) << "SetContent failed with error 0x" << std::hex << hr;
+      swap_chain_.Reset();
       return false;
     }
   }

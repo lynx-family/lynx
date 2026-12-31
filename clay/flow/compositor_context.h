@@ -26,6 +26,7 @@
 namespace clay {
 
 class LayerTree;
+class SurfaceFrame;
 
 enum class RasterStatus {
   // Frame has been successfully rasterized.
@@ -113,7 +114,7 @@ class CompositorContext {
         LayerTree& layer_tree, bool ignore_raster_cache,
         FrameDamage* frame_damage,
         uint32_t background_color = Color::kTransparent().Value(),
-        std::function<void()> before_draw_callback = nullptr);
+        SurfaceFrame* surface_frame = nullptr);
 
    private:
     CompositorContext& context_;

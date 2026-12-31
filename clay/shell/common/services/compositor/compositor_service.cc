@@ -130,8 +130,11 @@ bool CompositorService::SubmitFrame(
       available_layer_index_--;
       continue;
     }
-    frame->Prepare(std::make_optional<skity::Rect>(
-        {0, 0, overlay_rect.Width(), overlay_rect.Height()}));
+    if (!frame->Prepare(
+            skity::Rect::MakeWH(overlay_rect.Width(), overlay_rect.Height()))) {
+      did_encode = false;
+      break;
+    }
     clay::GrCanvas* overlay_canvas = frame->GetCanvas();
     int restore_count = CANVAS_GET_SAVE_COUNT(overlay_canvas);
     CANVAS_SAVE(overlay_canvas);

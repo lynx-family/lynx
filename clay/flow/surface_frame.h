@@ -98,6 +98,9 @@ class SurfaceFrame {
     // rasterized (no partial redraw). To signal that there is no existing
     // damage use an empty skity::Rect.
     std::optional<skity::Rect> existing_damage = std::nullopt;
+    // Targets that bind during SetDamageRegion mark this ready on success.
+    // An expired target can no longer prepare a frame.
+    std::optional<std::weak_ptr<bool>> back_buffer_ready;
   };
 
   SurfaceFrame(clay::GrSurfacePtr surface, FramebufferInfo framebuffer_info,
@@ -105,7 +108,8 @@ class SurfaceFrame {
                const SubmitCallback& submit_callback, skity::Vec2 frame_size,
                std::unique_ptr<GLContextResult> context_result = nullptr);
 
-  void Prepare(std::optional<skity::Rect> buffer_damage);
+  // Preparation runs once. A failure prevents this frame from being encoded.
+  bool Prepare(std::optional<skity::Rect> buffer_damage);
 
   bool Encode();
 
@@ -133,7 +137,7 @@ class SurfaceFrame {
   }
 
  private:
-  bool prepared_ = false;
+  std::optional<bool> prepare_result_;
   bool encoded_ = false;
   std::shared_ptr<bool> submitted_ = std::make_shared<bool>(false);
 

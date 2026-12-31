@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "clay/flow/layers/layer_tree.h"
+#include "clay/flow/surface_frame.h"
 #include "clay/gfx/rendering_backend.h"
 
 namespace clay {
@@ -34,6 +35,7 @@ std::optional<skity::Rect> FrameDamage::ComputeClipRect(
           layer_tree.HasPlatformViewLayer() ||
           (prev_layer_tree_ && prev_layer_tree_->HasPlatformViewLayer());
       if (force_full_repaint || !prev_layer_tree_ ||
+          prev_layer_tree_->paint_region_map().empty() ||
           prev_layer_tree_->frame_size() != layer_tree.frame_size()) {
         // If there is no previous layer tree assume the entire frame must be
         // repainted. Platform views also require a full preroll because their
@@ -118,13 +120,17 @@ CompositorContext::ScopedFrame::~ScopedFrame() {
 RasterStatus CompositorContext::ScopedFrame::Raster(
     clay::LayerTree& layer_tree, bool ignore_raster_cache,
     FrameDamage* frame_damage, uint32_t background_color,
-    std::function<void()> before_draw_callback) {
+    SurfaceFrame* surface_frame) {
   TRACE_EVENT("clay", "CompositorContext::ScopedFrame::Raster");
 
   std::optional<skity::Rect> clip_rect =
       frame_damage
           ? frame_damage->ComputeClipRect(layer_tree, !ignore_raster_cache)
           : std::nullopt;
+
+  if (surface_frame && !surface_frame->Prepare(clip_rect)) {
+    return RasterStatus::kFailed;
+  }
 
   // The canvas applies the root transform to the logical damage clip. The
   // Preroll tracker expects its initial cull rect in device coordinates.
@@ -134,10 +140,6 @@ RasterStatus CompositorContext::ScopedFrame::Raster(
   bool root_needs_readback =
       layer_tree.Preroll(*this, ignore_raster_cache, preroll_cull_rect);
   bool needs_save_layer = root_needs_readback && !surface_supports_readback();
-
-  if (before_draw_callback) {
-    before_draw_callback();
-  }
 
   clay::GrAutoCanvasRestore restore(canvas(), clip_rect.has_value());
   if (canvas()) {

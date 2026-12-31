@@ -10,6 +10,8 @@
 
 #include <EGL/egl.h>
 
+#include <memory>
+
 #include "base/include/fml/macros.h"
 #include "clay/gfx/geometry/rect.h"
 #include "clay/gfx/geometry/size.h"
@@ -48,7 +50,12 @@ class WindowSurface : public Surface {
 
   bool Resize(int width, int height) override;
 
+  const std::shared_ptr<bool>& back_buffer_ready() const {
+    return back_buffer_ready_;
+  }
+
  protected:
+  std::shared_ptr<bool> back_buffer_ready_;
   clay::Size size_ = {0, 0};
   EGLNativeWindowType window_ = 0;
   EGLConfig config_;

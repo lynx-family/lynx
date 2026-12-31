@@ -752,6 +752,7 @@ SurfaceFrame::FramebufferInfo FlutterWindowsEngine::GLContextFramebufferInfo()
   auto info = SurfaceFrame::FramebufferInfo{};
   info.supports_readback = true;
   info.supports_partial_repaint = true;
+  FlutterWindowsView::ConfigureBackBuffer(info, view_);
   // Leave existing_damage unspecified here so GPUSurfaceGLSkity can use the
   // surface-specific damage returned by GLContextFBO().
   info.existing_damage = std::nullopt;

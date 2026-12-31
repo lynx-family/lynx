@@ -33,6 +33,7 @@ class PlatformOverlayWin final : public PlatformOverlay,
   bool GLContextClearCurrent() override;
   void GLContextSetDamageRegion(
       const std::optional<skity::Rect>& region) override;
+  SurfaceFrame::FramebufferInfo GLContextFramebufferInfo() const override;
   bool GLContextPresent(const GLPresentInfo& present_info) override;
   GLFBOInfo GLContextFBO(GLFrameInfo frame_info) const override;
   skity::Matrix GLContextSurfaceTransformation() const override;

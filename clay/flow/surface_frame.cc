@@ -22,13 +22,13 @@ SurfaceFrame::SurfaceFrame(clay::GrSurfacePtr surface,
                            skity::Vec2 frame_size,
                            std::unique_ptr<GLContextResult> context_result)
     : surface_(std::move(surface)),
-      framebuffer_info_(framebuffer_info),
+      framebuffer_info_(std::move(framebuffer_info)),
       encode_callback_(encode_callback),
       submit_callback_(submit_callback),
       context_result_(std::move(context_result)) {
   FML_DCHECK(submit_callback_);
   if (surface_) {
-    [[maybe_unused]] bool clear = !framebuffer_info.supports_partial_repaint;
+    [[maybe_unused]] bool clear = !framebuffer_info_.supports_partial_repaint;
     canvas_ = SURFACE_GET_CANVAS(surface_, clear);
   }
 }
@@ -37,22 +37,23 @@ clay::GrCanvas* SurfaceFrame::GetCanvas() { return canvas_; }
 
 clay::GrSurfacePtr SurfaceFrame::GetSurface() const { return surface_; }
 
-void SurfaceFrame::Prepare(std::optional<skity::Rect> damage) {
-  if (prepared_) {
-    FML_LOG(ERROR) << "Surface frame already prepared.";
-    return;
+bool SurfaceFrame::Prepare(std::optional<skity::Rect> damage) {
+  if (prepare_result_) return *prepare_result_;
+  const auto& target = framebuffer_info_.back_buffer_ready;
+  auto ready = target ? target->lock() : nullptr;
+  if (!target || ready) {
+    // With no damage hint Windows skips binding. Otherwise this call must
+    // confirm the acquired back buffer, even if the last frame succeeded.
+    if (ready) *ready = !damage.has_value();
+    if (prepared_callback_) prepared_callback_(damage);
   }
-
-  if (prepared_callback_) {
-    prepared_callback_(damage);
-  }
-
-  prepared_ = true;
+  prepare_result_ = !target || (ready && *ready);
+  return *prepare_result_;
 }
 
 bool SurfaceFrame::Encode() {
   TRACE_EVENT("clay", "SurfaceFrame::Encode");
-  if (encoded_) {
+  if (encoded_ || !prepare_result_.value_or(true)) {
     return false;
   }
 
