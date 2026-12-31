@@ -40,7 +40,13 @@ class PlatformRendererClay final : public PlatformRendererImpl,
                        std::weak_ptr<PlatformRendererClayContext> context);
 
   static bool ShouldCreateView(PlatformRendererType type,
-                               const PlatformRendererInitConfig& config);
+                               const PlatformRendererInitConfig& config) {
+    return type == PlatformRendererType::kPage ||
+           type == PlatformRendererType::kScroll ||
+           type == PlatformRendererType::kList ||
+           type == PlatformRendererType::kListItem ||
+           config.is_direct_child_of_compatible_component;
+  }
   const DisplayListRecorder* GetRecording() const override {
     return GetClipPath() || GetFilter() ? nullptr : display_list_.GetRecorder();
   }

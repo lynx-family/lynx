@@ -127,6 +127,8 @@ class PaintingCtxPlatformRef {
     return {};
   }
 
+  virtual void RequestPositionChangeCheck() {}
+
 #if ENABLE_CLAY_INSPECTOR
   // Inspector queries run on the UI thread. An empty reply denotes an
   // unsupported renderer; a supported renderer returns a JSON object.

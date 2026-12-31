@@ -18,7 +18,11 @@ class DisplayListReader {
   DisplayListReader()
       : items_(nullptr), data_(nullptr), item_count_(0), item_index_(0) {}
 
-  explicit DisplayListReader(const DisplayList& list);
+  explicit DisplayListReader(const DisplayList& list)
+      : items_(list.GetContentItemsData()),
+        data_(list.GetContentData()),
+        item_count_(list.GetContentItemsSize()),
+        item_index_(0) {}
 
   bool HasNext() const { return item_index_ < item_count_; }
 

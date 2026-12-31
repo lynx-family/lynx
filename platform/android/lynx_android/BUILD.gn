@@ -88,6 +88,7 @@ group("lynx_android_lib") {
     "../../../core/shell/host_script/runtime:process_runtime_android",
     "../../../core/value_wrapper:value_wrapper",
     "../../../gfx:gfx_headers",
+    "../../../lynx_clay:native_painting_core_android",
     "../../../third_party/rapidjson:rapidjson",
   ]
   if (enable_testbench_recorder) {

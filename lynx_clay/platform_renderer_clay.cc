@@ -26,15 +26,6 @@ PlatformRendererClay::PlatformRendererClay(
       config.is_direct_child_of_compatible_component);
 }
 
-bool PlatformRendererClay::ShouldCreateView(
-    PlatformRendererType type, const PlatformRendererInitConfig& config) {
-  return type == PlatformRendererType::kPage ||
-         type == PlatformRendererType::kScroll ||
-         type == PlatformRendererType::kList ||
-         type == PlatformRendererType::kListItem ||
-         config.is_direct_child_of_compatible_component;
-}
-
 const RecordedLayerClay* PlatformRendererClay::GetPaintChild(size_t index,
                                                              int id) const {
   const auto& children = Children();

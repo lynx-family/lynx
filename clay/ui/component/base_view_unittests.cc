@@ -876,18 +876,20 @@ TEST_F_UI(ViewContextMemoryTest,
 TEST_F_UI(ViewContextMemoryTest,
           DestroyPreviousPaintingContextPreservesReusedPage) {
   auto previous =
-      std::make_unique<lynx::tasm::PaintingContextClay>(view_context_.get());
+      std::make_unique<lynx::tasm::PaintingContextClay<>>(view_context_.get());
   view_context_->ResetPageView();
   auto current =
-      std::make_unique<lynx::tasm::PaintingContextClay>(view_context_.get());
+      std::make_unique<lynx::tasm::PaintingContextClay<>>(view_context_.get());
   ASSERT_TRUE(view_context_->CreateView(1, "page"));
   view_context_->CreateViewForTesting(2);
   view_context_->AddView(2, 1, 0);
   auto* child = view_context_->GetViewById(2);
 
+  auto* delegate = page_->GetUIComponentDelegate();
+  ASSERT_NE(delegate, nullptr);
   previous.reset();
 
-  EXPECT_EQ(page_->GetUIComponentDelegate(), current.get());
+  EXPECT_EQ(page_->GetUIComponentDelegate(), delegate);
   EXPECT_EQ(view_context_->GetViewById(2), child);
   EXPECT_EQ(page_->child_count(), 1u);
 

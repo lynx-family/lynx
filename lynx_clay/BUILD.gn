@@ -33,32 +33,77 @@ if (is_win || is_linux) {
   }
 }
 
-# Core-side adapter. The split mobile bridge must not pull Core painting
-# objects into the Clay library. The host supplies Clay through public APIs.
+native_painting_context_sources = [
+  "../clay/lynx_adaptor/recorded_page_clay.h",
+  "native_painting_context_clay.cc",
+  "native_painting_context_clay.h",
+]
+
+native_painting_renderer_sources = [
+  "native_painting_platform_ref_factory.cc",
+  "native_painting_platform_ref_factory.h",
+  "platform_renderer_clay.cc",
+  "platform_renderer_clay.h",
+]
+
+native_painting_sources =
+    native_painting_context_sources + native_painting_renderer_sources
+
+# Statically linked consumers build the adapter with Core painting.
 lynx_core_source_set("native_painting") {
-  sources = [
-    "../clay/lynx_adaptor/recorded_page_clay.h",
-    "native_painting_context_clay.cc",
-    "native_painting_context_clay.h",
-    "platform_renderer_clay.cc",
-    "platform_renderer_clay.h",
-  ]
+  sources = native_painting_sources
   public_deps = [
     "../core/public",
-    "../core/renderer/ui_wrapper/painting",
+    "../gfx/display_list:reader_headers",
   ]
 }
 
+if (is_android) {
+  # Core owns the native painting ref and the platform renderer tree. The
+  # recorded renderer adapter is compiled into liblynx.so once and exported
+  # through a single facade.
+  lynx_core_source_set("native_painting_core_android") {
+    sources = native_painting_renderer_sources
+    deps = [
+      "../core/public",
+      "../gfx/display_list",
+    ]
+  }
+
+  # The integration library only compiles the painting context that talks to
+  # Clay through ClayComponentOperations.
+  lynx_core_source_set("native_painting_android") {
+    sources = native_painting_context_sources
+    deps = [
+      "../core/public",
+      "../gfx/display_list:reader_headers",
+    ]
+  }
+}
+
 if (enable_unittests) {
+  lynx_core_source_set("native_painting_test_adapter") {
+    testonly = true
+    sources =
+        native_painting_sources + [ "testing_clay_component_operations.h" ]
+    defines = [ "LYNX_CLAY_TEST_VIEW_OPERATIONS" ]
+    public_deps = [
+      "../core/public",
+      "../gfx/display_list:reader_headers",
+    ]
+  }
+
   unittest_set("native_painting_clay_testset") {
     sources = [
       "native_painting_context_clay_unittest.cc",
       "platform_renderer_clay_unittest.cc",
+      "testing_clay_component_operations.h",
     ]
     deps = [
-      ":native_painting",
+      ":native_painting_test_adapter",
       "../core/renderer/dom",
       "../core/renderer/ui_wrapper/common",
+      "../core/renderer/ui_wrapper/painting",
       "../core/shell",
       "../core/shell/testing:mock_tasm_delegate_testset",
     ]

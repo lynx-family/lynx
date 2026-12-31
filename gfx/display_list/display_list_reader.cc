@@ -3,15 +3,3 @@
 // LICENSE file in the root directory of this source tree.
 
 #include "gfx/public/display_list_reader.h"
-
-namespace lynx {
-namespace tasm {
-
-DisplayListReader::DisplayListReader(const DisplayList& list)
-    : items_(list.GetContentItemsData()),
-      data_(list.GetContentData()),
-      item_count_(list.GetContentItemsSize()),
-      item_index_(0) {}
-
-}  // namespace tasm
-}  // namespace lynx

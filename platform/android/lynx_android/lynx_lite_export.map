@@ -3,6 +3,11 @@
         JNI_OnLoad;
         _ZN4lynx4base7logging*;
         _ZN4lynx4base7android*;
+        # Narrow facade for the separately linked FLR integration.
+        _ZN4lynx4tasm39CreateRecordedNativePaintingPlatformRefE*;
+        # PlatformEventBundle owns lepus::Value across the integration boundary.
+        "lynx::lepus::Value::FreeValue()";
+        _ZN4lynx5lepus5ValueC1EOS1_;
     local:
         *;
 };

@@ -19,15 +19,21 @@
 #if ENABLE_CLAY_INSPECTOR
 #include "clay/lynx_adaptor/compositing_frame_request.h"
 #endif
-#include "clay/lynx_adaptor/perf_controller_clay.h"
-#include "clay/ui/component/view_context.h"
+#include "clay/public/clay.h"
+#include "clay/public/ui_component_delegate.h"
 #include "core/public/lynx_engine_proxy.h"
 #include "core/public/lynx_runtime_proxy.h"
 #include "core/public/painting_ctx_platform_impl.h"
-#include "core/public/perf_controller_proxy.h"
+
+namespace clay {
+class ViewContext;
+}
 
 namespace lynx {
 namespace tasm {
+
+class RecordedPageContext;
+class PerfControllerClay;
 
 class PaintingContextClayRef : public PaintingCtxPlatformRef {
  public:
@@ -79,92 +85,138 @@ class PaintingContextClayRef : public PaintingCtxPlatformRef {
   std::shared_ptr<PerfControllerClay> perf_controller_;
 };
 
-class PaintingContextClay : public PaintingCtxPlatformImpl,
-                            public clay::UIComponentDelegate {
+// Stable contract for the integration layer that shares Clay view operations
+// without exposing the concrete ClayViewOperations implementation.
+class ClayComponentOperations {
  public:
-  explicit PaintingContextClay(clay::ViewContext* view_context);
-  ~PaintingContextClay() override;
+  virtual ~ClayComponentOperations() = default;
+  virtual void UnbindViews() = 0;
+  virtual std::shared_ptr<PaintingCtxPlatformRef> ViewRef() const = 0;
+  virtual std::shared_ptr<RecordedPageContext> CreateRecordedPageContext() = 0;
+  virtual void SetEngineProxy(
+      const std::shared_ptr<shell::LynxEngineProxy>& engine_proxy) = 0;
+  virtual void SetRuntimeProxy(
+      const std::shared_ptr<shell::LynxRuntimeProxy>& runtime_proxy) = 0;
+  virtual void SetListEngineProxy(
+      const std::shared_ptr<shell::ListEngineProxy>& list_engine_proxy) = 0;
+  virtual void SetPerfController(
+      const std::shared_ptr<PerfControllerClay>& perf_controller) = 0;
 
-  void SetUIOperationQueue(
-      const std::shared_ptr<shell::UIOperationQueueInterface>& queue) override {
-    ui_operation_queue_ref_ = queue;
+  virtual base::closure CreateView(int id, const std::string& tag,
+                                   const fml::RefPtr<PropBundle>& data,
+                                   bool flatten, bool async,
+                                   uint32_t index) = 0;
+  virtual base::closure UpdateView(int id, bool flatten,
+                                   const fml::RefPtr<PropBundle>& data) = 0;
+  virtual base::closure LayoutView(int id, float x, float y, float width,
+                                   float height, const float* paddings,
+                                   const float* margins, const float* borders,
+                                   const float* bounds, const float* sticky,
+                                   float max_height, uint32_t index,
+                                   bool display_none) = 0;
+  virtual base::closure SetKeyframes(fml::RefPtr<PropBundle> data) = 0;
+  virtual base::closure FinishViewLayout(
+      const std::shared_ptr<PipelineOptions>& options) = 0;
+  virtual base::closure UpdateExtraData(int32_t id,
+                                        PlatformExtraBundle* bundle) = 0;
+  virtual base::closure InvokeUIMethod(int32_t id, const std::string& method,
+                                       fml::RefPtr<PropBundle> args,
+                                       int32_t callback_id) = 0;
+  virtual base::closure PrepareInvoke(
+      int64_t id, const std::string& method, const pub::Value& params,
+      const std::function<void(int32_t, const pub::Value&)>& callback) = 0;
+  virtual base::closure StopExposure(const pub::Value& options) = 0;
+  virtual base::closure ResumeExposure() = 0;
+  virtual void Invoke(
+      int64_t id, const std::string& method, const pub::Value& params,
+      const std::function<void(int32_t, const pub::Value&)>& callback) = 0;
+  virtual std::unique_ptr<pub::Value> GetTextInfo(const std::string& content,
+                                                  const pub::Value& info) = 0;
+  virtual void GetAbsolutePosition(int id, float* position) = 0;
+  virtual void OnFirstMeaningfulLayout() = 0;
+  virtual std::vector<float> GetRectToLynxView(int64_t id) = 0;
+  virtual std::vector<float> ScrollBy(int64_t id, float x, float y) = 0;
+  virtual void ConsumeGesture(int64_t id, int32_t gesture,
+                              const pub::Value& params) = 0;
+  virtual int32_t GetTagInfo(const std::string& tag) = 0;
+#if ENABLE_CLAY_INSPECTOR
+  virtual void BindCompositingSource(
+      std::weak_ptr<clay::ViewContext> context,
+      std::function<std::string()> host_query) = 0;
+#endif
+};
+
+class ClayViewOperations final : public ClayComponentOperations,
+                                 public clay::UIComponentDelegate {
+ public:
+  explicit ClayViewOperations(clay::ViewContext* view_context);
+  void UnbindViews() override;
+  std::shared_ptr<PaintingCtxPlatformRef> ViewRef() const override {
+    return ref_;
   }
-
+  PaintingContextClayRef& ClayRef() const { return *ref_; }
+  std::shared_ptr<RecordedPageContext> CreateRecordedPageContext() override;
   void SetEngineProxy(
-      const std::shared_ptr<shell::LynxEngineProxy>& engine_proxy) {
+      const std::shared_ptr<shell::LynxEngineProxy>& engine_proxy) override {
     engine_proxy_ = engine_proxy;
   }
   void SetRuntimeProxy(
-      const std::shared_ptr<shell::LynxRuntimeProxy>& runtime_proxy) {
+      const std::shared_ptr<shell::LynxRuntimeProxy>& runtime_proxy) override {
     runtime_proxy_ = runtime_proxy;
   }
-  void SetInstanceId(const int32_t instance_id) override {
-    instance_id_ = instance_id;
+  void SetListEngineProxy(const std::shared_ptr<shell::ListEngineProxy>&
+                              list_engine_proxy) override {
+    clay::UIComponentDelegate::SetListEngineProxy(list_engine_proxy);
+  }
+  void SetPerfController(
+      const std::shared_ptr<PerfControllerClay>& perf_controller) override {
+    ref_->SetPerfController(perf_controller);
   }
 
-  void Flush() override;
-  void HandleValidate(int tag) override;
-
-  void FinishTasmOperation(
+  base::closure CreateView(int id, const std::string& tag,
+                           const fml::RefPtr<PropBundle>& data, bool flatten,
+                           bool async, uint32_t index) override;
+  base::closure UpdateView(int id, bool flatten,
+                           const fml::RefPtr<PropBundle>& data) override;
+  base::closure LayoutView(int id, float x, float y, float width, float height,
+                           const float* paddings, const float* margins,
+                           const float* borders, const float* bounds,
+                           const float* sticky, float max_height,
+                           uint32_t index, bool display_none) override;
+  base::closure SetKeyframes(fml::RefPtr<PropBundle> data) override;
+  base::closure FinishViewLayout(
       const std::shared_ptr<PipelineOptions>& options) override;
-  void FinishLayoutOperation(
-      const std::shared_ptr<PipelineOptions>& options) override;
-
-  std::vector<float> getBoundingClientOrigin(int id) override;
-  void InvokeUIMethod(int32_t view_id, const std::string& method,
-                      fml::RefPtr<tasm::PropBundle> args,
-                      int32_t callback_id) override;
-  void CreatePaintingNode(int id, const std::string& tag,
-                          const fml::RefPtr<PropBundle>& painting_data,
-                          bool flatten, bool create_node_async,
-                          uint32_t node_index) override;
-  void SetKeyframes(fml::RefPtr<PropBundle> keyframes_data) override;
-  bool DefaultOverflowAlwaysVisible() override { return true; }
-  void UpdatePaintingNode(
-      int id, bool tend_to_flatten,
-      const fml::RefPtr<PropBundle>& painting_data) override;
-  void UpdateLayout(int tag, float x, float y, float width, float height,
-                    const float* paddings, const float* margins,
-                    const float* borders, const float* bounds,
-                    const float* sticky, float max_height, uint32_t node_index,
-                    bool display_none) override;
-  void Invoke(int64_t id, const std::string& method, const pub::Value& params,
-              const std::function<void(int32_t code, const pub::Value& data)>&
-                  callback) override;
-  void EnqueueInvoke(
+  base::closure UpdateExtraData(int32_t id,
+                                PlatformExtraBundle* bundle) override;
+  base::closure InvokeUIMethod(int32_t id, const std::string& method,
+                               fml::RefPtr<PropBundle> args,
+                               int32_t callback_id) override;
+  base::closure PrepareInvoke(
       int64_t id, const std::string& method, const pub::Value& params,
-      const std::function<void(int32_t code, const pub::Value& data)>& callback)
-      override;
-
-  void getAbsolutePosition(int id, float* position) override;
-
-  void OnFirstMeaningfulLayout() override;
-
-  bool IsFlatten(base::MoveOnlyClosure<bool, bool> func) override;
-
-  bool NeedAnimationProps() override { return true; }
-  bool EnableParallelElement() override { return true; }
-  bool EnableUIOperationQueue() override { return true; }
-
-  // TODO(chenhyouhui): Use default implementations
-  std::vector<float> getWindowSize(int id) override { return floats_; }
-  std::vector<float> GetRectToWindow(int id) override { return floats_; }
+      const std::function<void(int32_t, const pub::Value&)>& callback) override;
+  base::closure StopExposure(const pub::Value& options) override;
+  base::closure ResumeExposure() override;
+  void Invoke(
+      int64_t id, const std::string& method, const pub::Value& params,
+      const std::function<void(int32_t, const pub::Value&)>& callback) override;
   std::unique_ptr<pub::Value> GetTextInfo(const std::string& content,
                                           const pub::Value& info) override;
-  void StopExposure(const pub::Value& options) override;
-  void ResumeExposure() override;
+  void GetAbsolutePosition(int id, float* position) override;
+  void OnFirstMeaningfulLayout() override;
   std::vector<float> GetRectToLynxView(int64_t id) override;
-  std::vector<float> ScrollBy(int64_t id, float width, float height) override;
-  int32_t GetTagInfo(const std::string& tag_name) override;
-  void UpdatePlatformExtraBundle(int32_t id,
-                                 PlatformExtraBundle* bundle) override;
-
-  void ConsumeGesture(int64_t id, int32_t gesture_id,
+  std::vector<float> ScrollBy(int64_t id, float x, float y) override;
+  void ConsumeGesture(int64_t id, int32_t gesture,
                       const pub::Value& params) override;
-  void Enqueue(base::closure&& op);
+  int32_t GetTagInfo(const std::string& tag) override;
+#if ENABLE_CLAY_INSPECTOR
+  void BindCompositingSource(std::weak_ptr<clay::ViewContext> context,
+                             std::function<std::string()> host_query) override {
+    ref_->BindCompositingSource(std::move(context), std::move(host_query));
+  }
+#endif
 
  private:
-  std::shared_ptr<shell::UIOperationQueueInterface> ui_operation_queue_ref_;
+  std::shared_ptr<PaintingContextClayRef> ref_;
   static void SetAttribute(clay::ViewContext* view_context, int sign,
                            PropBundle* attributes, bool init);
 
@@ -186,14 +238,145 @@ class PaintingContextClay : public PaintingCtxPlatformImpl,
   clay::ViewContext* view_context_ = nullptr;
   std::shared_ptr<shell::LynxEngineProxy> engine_proxy_ = nullptr;
   std::shared_ptr<shell::LynxRuntimeProxy> runtime_proxy_ = nullptr;
+};
 
-  int32_t instance_id_ = 0;
+// Both page modes use the same view commands. Only the page context owns
+// scheduling; its component operations have no queue or renderer tree.
+template <typename ViewOperations = ClayViewOperations>
+class PaintingContextClay : public PaintingCtxPlatformImpl {
+ public:
+  explicit PaintingContextClay(clay::ViewContext* view_context)
+      : PaintingContextClay(std::make_shared<ViewOperations>(view_context)) {}
+  explicit PaintingContextClay(std::shared_ptr<ViewOperations> components)
+      : components_(std::move(components)) {
+    platform_ref_ = components_->ViewRef();
+  }
+  ~PaintingContextClay() override {
+    if (components_) {
+      components_->UnbindViews();
+    }
+  }
+  void SetPlatformRef(std::shared_ptr<PaintingCtxPlatformRef> platform_ref) {
+    platform_ref_ = std::move(platform_ref);
+  }
 
-  // Use to return an empty vector
-  std::vector<float> floats_;
+  void SetUIOperationQueue(
+      const std::shared_ptr<shell::UIOperationQueueInterface>& queue) override {
+    view_queue_ = queue;
+  }
+  void Flush() override { view_queue_->Flush(); }
+  bool EnableUIOperationQueue() override { return true; }
+  bool DefaultOverflowAlwaysVisible() override { return true; }
+  bool NeedAnimationProps() override { return true; }
+  bool IsFlatten(base::MoveOnlyClosure<bool, bool> func) override {
+    return func && func(true);
+  }
+  void HandleValidate(int) override {}
+  void FinishTasmOperation(const std::shared_ptr<PipelineOptions>&) override {}
+  std::vector<float> getWindowSize(int) override { return {}; }
+  std::vector<float> GetRectToWindow(int) override { return {}; }
+  std::vector<float> getBoundingClientOrigin(int id) override {
+    float position[2] = {};
+    components_->GetAbsolutePosition(id, position);
+    return {position[1], position[0]};
+  }
+  void CreatePaintingNode(int id, const std::string& tag,
+                          const fml::RefPtr<PropBundle>& data, bool flatten,
+                          bool async, uint32_t index) override {
+    Enqueue(components_->CreateView(id, tag, data, flatten, async, index));
+  }
+  void UpdatePaintingNode(int id, bool flatten,
+                          const fml::RefPtr<PropBundle>& data) override {
+    Enqueue(components_->UpdateView(id, flatten, data));
+  }
+  void UpdateLayout(int id, float x, float y, float width, float height,
+                    const float* paddings, const float* margins,
+                    const float* borders, const float* bounds,
+                    const float* sticky, float max_height, uint32_t index,
+                    bool display_none) override {
+    Enqueue(components_->LayoutView(id, x, y, width, height, paddings, margins,
+                                    borders, bounds, sticky, max_height, index,
+                                    display_none));
+  }
+  void SetKeyframes(fml::RefPtr<PropBundle> data) override {
+    Enqueue(components_->SetKeyframes(std::move(data)));
+  }
+  void FinishLayoutOperation(
+      const std::shared_ptr<PipelineOptions>& options) override {
+    Enqueue(components_->FinishViewLayout(options));
+  }
+  void UpdatePlatformExtraBundle(int32_t id,
+                                 PlatformExtraBundle* bundle) override {
+    Enqueue(components_->UpdateExtraData(id, bundle));
+  }
+  void InvokeUIMethod(int32_t id, const std::string& method,
+                      fml::RefPtr<PropBundle> args,
+                      int32_t callback_id) override {
+    Enqueue(
+        components_->InvokeUIMethod(id, method, std::move(args), callback_id));
+  }
+  void EnqueueInvoke(int64_t id, const std::string& method,
+                     const pub::Value& params,
+                     const std::function<void(int32_t, const pub::Value&)>&
+                         callback) override {
+    Enqueue(components_->PrepareInvoke(id, method, params, callback));
+  }
+  void StopExposure(const pub::Value& options) override {
+    Enqueue(components_->StopExposure(options));
+  }
+  void ResumeExposure() override { Enqueue(components_->ResumeExposure()); }
+  void Invoke(int64_t id, const std::string& method, const pub::Value& params,
+              const std::function<void(int32_t, const pub::Value&)>& callback)
+      override {
+    components_->Invoke(id, method, params, callback);
+  }
+  std::unique_ptr<pub::Value> GetTextInfo(const std::string& content,
+                                          const pub::Value& info) override {
+    return components_->GetTextInfo(content, info);
+  }
+  void getAbsolutePosition(int id, float* position) override {
+    components_->GetAbsolutePosition(id, position);
+  }
+  void OnFirstMeaningfulLayout() override {
+    components_->OnFirstMeaningfulLayout();
+  }
+  std::vector<float> GetRectToLynxView(int64_t id) override {
+    return components_->GetRectToLynxView(id);
+  }
+  std::vector<float> ScrollBy(int64_t id, float x, float y) override {
+    return components_->ScrollBy(id, x, y);
+  }
+  void ConsumeGesture(int64_t id, int32_t gesture,
+                      const pub::Value& params) override {
+    components_->ConsumeGesture(id, gesture, params);
+  }
+  int32_t GetTagInfo(const std::string& tag) override {
+    return components_->GetTagInfo(tag);
+  }
+
+ protected:
+  std::shared_ptr<ViewOperations> components_;
+
+ private:
+  void Enqueue(base::closure task) {
+    if (view_queue_)
+      view_queue_->Enqueue(std::move(task));
+    else
+      task();
+  }
+  std::shared_ptr<shell::UIOperationQueueInterface> view_queue_;
 };
 
 }  // namespace tasm
 }  // namespace lynx
+
+// C entry points used by the separately linked integration module. Concrete
+// ClayViewOperations methods stay private to libclay.so.
+extern "C" {
+CLAY_EXPORT lynx::tasm::ClayComponentOperations* ClayCreateComponentOperations(
+    clay::ViewContext* view_context);
+CLAY_EXPORT void ClayDestroyComponentOperations(
+    lynx::tasm::ClayComponentOperations* operations);
+}
 
 #endif  // CLAY_LYNX_ADAPTOR_PAINTING_CONTEXT_CLAY_H_

@@ -16,6 +16,7 @@
 #include "base/include/fml/task_runner.h"
 #include "base/include/value/base_string.h"
 #include "base/include/vector.h"
+#include "core/base/lynx_export.h"
 #include "core/public/event/pseudo_status.h"
 #include "core/public/painting_ctx_platform_impl.h"
 #include "core/public/prop_bundle.h"
@@ -25,6 +26,7 @@
 #include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
 #include "core/renderer/dom/fragment/event/platform_position_change_observer.h"
 #include "core/renderer/dom/fragment/event/platform_text_event_target.h"
+#include "core/renderer/ui_wrapper/painting/native_painting_platform.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "gfx/public/display_list.h"
 
@@ -43,30 +45,33 @@ namespace tasm {
 class PlatformEventTargetExposure;
 
 class NativePaintingCtxPlatformRef
-    : public PaintingCtxPlatformRef,
+    : public NativePaintingPlatformRef,
       public std::enable_shared_from_this<NativePaintingCtxPlatformRef> {
  public:
   explicit NativePaintingCtxPlatformRef(
       std::unique_ptr<PlatformRendererFactory> view_factory);
   ~NativePaintingCtxPlatformRef() override = default;
 
-  void Destroy();
+  static std::shared_ptr<NativePaintingCtxPlatformRef> Create(
+      std::unique_ptr<PlatformRendererFactory> factory);
+  void Destroy() override;
+  void SetMounted(int id, bool mounted) override;
   void ScheduleDestroyImage(int32_t image_key);
 
   void CreatePlatformRenderer(int id, PlatformRendererType type,
                               const fml::RefPtr<PropBundle> &init_data,
                               const PlatformRendererInitConfig &init_config =
-                                  PlatformRendererInitConfig());
+                                  PlatformRendererInitConfig()) override;
   void CreatePlatformExtendedRenderer(
       int id, const base::String &tag_name,
       const fml::RefPtr<PropBundle> &init_data,
       const PlatformRendererInitConfig &init_config =
-          PlatformRendererInitConfig());
-  void UpdateDisplayList(int id, DisplayList &&display_list);
-  void UpdateDisplayLists(DisplayListUpdateBatch &&batch);
+          PlatformRendererInitConfig()) override;
+  void UpdateDisplayList(int id, DisplayList &&display_list) override;
+  void UpdateDisplayLists(DisplayListUpdateBatch &&batch) override;
   void UpdateLayoutMetrics(int id, float left, float top, float width,
                            float height, const float *paddings,
-                           const float *margins, const float *borders);
+                           const float *margins, const float *borders) override;
 
   void RemovePaintingNode(int parent, int child, int index,
                           bool is_move) override;
@@ -76,7 +81,8 @@ class NativePaintingCtxPlatformRef
   void SetRawInputEnabled(bool enabled) override;
   void SetEventScreenWidth(float screen_width) override;
   void SetPositionEventConfig(int observer_frame_rate) override;
-  void UpdateAttributes(int id, const fml::RefPtr<PropBundle> &attributes);
+  void UpdateAttributes(int id,
+                        const fml::RefPtr<PropBundle> &attributes) override;
   void UpdateNodeReadyPatching(
       std::vector<int32_t> ready_ids, std::vector<int32_t> remove_ids,
       bool should_cache_external_memory_candidates) override;
@@ -134,7 +140,8 @@ class NativePaintingCtxPlatformRef
   // Get [x, y, width, height] in the page root's platform layout units.
   std::vector<float> GetRectToLynxView(int32_t id);
   // Update the platform event bundle of the target element.
-  void UpdatePlatformEventBundle(int32_t id, PlatformEventBundle bundle);
+  void UpdatePlatformEventBundle(int32_t id,
+                                 PlatformEventBundle bundle) override;
   // Get the platform event bundle of the target element.
   const PlatformEventBundle *GetPlatformEventBundle(int32_t id) const;
   void SetEventThroughConfig(
@@ -144,7 +151,7 @@ class NativePaintingCtxPlatformRef
     return event_through_config_;
   }
   void UpdateTextEventTargetRanges(
-      int32_t id, std::vector<PlatformTextEventTargetRange> ranges);
+      int32_t id, std::vector<PlatformTextEventTargetRange> ranges) override;
   const std::vector<PlatformTextEventTargetRange> *GetTextEventTargetRanges(
       int32_t text_sign) const {
     auto it = text_event_target_ranges_.find(text_sign);
@@ -159,7 +166,13 @@ class NativePaintingCtxPlatformRef
   bool HasScheduledEventTargetTreeUpdate() const {
     return scheduled_event_target_tree_update_.load();
   }
-  fml::RefPtr<PlatformEventTarget> ReconstructEventTargetTreeRecursively();
+  fml::RefPtr<PlatformEventTarget> ReconstructEventTargetTreeRecursively()
+      override;
+  base::String GetPlatformRendererTagName(
+      PlatformRendererType type) const override;
+  bool ShouldCreateView(
+      PlatformRendererType type,
+      const PlatformRendererInitConfig &config) const override;
   bool IsEventTargetRootDirty(int32_t root_id) const;
   std::vector<int32_t> CollectMeaningfulPaintingAreaRecords();
   // Add the target element to the exposure target map.
@@ -177,7 +190,7 @@ class NativePaintingCtxPlatformRef
   void StopExposure(const lepus::Value &options);
   void ResumeExposure();
   // Recheck positionchange targets after layout or scroll offsets change.
-  void RequestPositionChangeCheck();
+  void RequestPositionChangeCheck() override;
   // Refresh positions before input callbacks consume them.
   void DispatchPositionChangeEvents();
   int GetExposureIntervalMs() const;

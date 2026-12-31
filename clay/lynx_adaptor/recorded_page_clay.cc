@@ -8,9 +8,11 @@
 #include <cmath>
 #include <utility>
 
+#include "clay/lynx_adaptor/painting_context_clay.h"
 #include "clay/lynx_adaptor/recorded_display_list_builder.h"
 #include "clay/ui/component/list/list_container/list_container_view.h"
 #include "clay/ui/component/page_view.h"
+#include "clay/ui/component/view_context.h"
 #include "clay/ui/compositing/pending_effect_layer.h"
 #include "clay/ui/compositing/pending_offset_layer.h"
 #include "clay/ui/compositing/pending_picture_layer.h"
@@ -195,9 +197,9 @@ class RecordedPage final : public RecordedPageContext,
 
 }  // namespace
 
-std::shared_ptr<RecordedPageContext> CreateRecordedPageClay(
-    clay::PageView& page) {
-  return std::make_shared<RecordedPage>(page);
+std::shared_ptr<RecordedPageContext>
+ClayViewOperations::CreateRecordedPageContext() {
+  return std::make_shared<RecordedPage>(*view_context_->GetPageView());
 }
 
 }  // namespace lynx::tasm
