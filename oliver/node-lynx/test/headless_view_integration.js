@@ -70,15 +70,43 @@ async function testAutoSize(HeadlessLynxView, template, url, options) {
     // shadow. Make the test rectangle fill its corners on both templates.
     const rectangle = 'position: relative; top: 0; left: 0; margin: 0; padding: 0; ' +
       'flex-shrink: 0; transform: none; border-radius: 0; box-shadow: none; ' +
-      'background-image: none; background-color: #19ab23;';
-    for (const [contentWidth, contentHeight] of [[502, 510], [122, 128]]) {
+      'background-image: none;';
+    const setRectangle = (contentWidth, contentHeight, color = '#19ab23') => {
       const cssWidth = width === 'auto' ? `${contentWidth}px` : '100%';
       const cssHeight = height === 'auto' ? `${contentHeight}px` : '100%';
-      await setStyle(content, `${rectangle} width: ${cssWidth}; height: ${cssHeight};`);
+      return setStyle(
+        content,
+        `${rectangle} width: ${cssWidth}; height: ${cssHeight}; background-color: ${color};`
+      );
+    };
+    for (const [contentWidth, contentHeight] of [[502, 510], [122, 128]]) {
+      await setRectangle(contentWidth, contentHeight);
       const frame = await checkSize(contentWidth, contentHeight);
       assert.deepStrictEqual([...frame.data.subarray(-4)], [25, 171, 35, 255]);
     }
-    await setStyle(content, `${rectangle} width: 200000px; height: 50000px;`);
+    // The last submitted frame stays readable during a same-size repaint.
+    // Once the wait completes, even the bottom-right pixel must be blue.
+    await setRectangle(122, 128, '#0000ff');
+    const repaint = view.waitForFrame();
+    const submitted = view.captureFrame();
+    assert.deepStrictEqual(
+      [submitted.width, submitted.height],
+      [pixels(width, 122), pixels(height, 128)]
+    );
+    await repaint;
+    const updated = view.captureFrame();
+    assert.deepStrictEqual([...updated.data.subarray(-4)], [0, 0, 255, 255]);
+
+    // Issue the second change without waiting for the first presentation.
+    // A late red frame must not satisfy the wait for green.
+    await setRectangle(122, 128, '#ff0000');
+    const red = view.waitForFrame();
+    await setRectangle(122, 128, '#19ab23');
+    const green = view.waitForFrame();
+    await Promise.all([red, green]);
+    assert.deepStrictEqual([...view.captureFrame().data.subarray(-4)], [25, 171, 35, 255]);
+
+    await setRectangle(200000, 50000);
     if (maxWidth && maxHeight) {
       await checkSize(200000, 50000);
     } else {

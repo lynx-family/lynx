@@ -80,6 +80,7 @@ async function check(View, contentHeight, options, expected, dpr) {
       // layout size is unchanged. No timer or second template load is needed.
       for (const [height, color] of [[48, '#0000ff'], [48, '#ff0000'], [907, '#0000ff']]) {
         view.updateData({ height, color });
+        assert.throws(() => view.captureFrame(), /no frame has been rendered/);
         await view.waitForFrame();
         const next = view.captureFrame();
         assert.equal(next.height, (height + 37) * dpr);
