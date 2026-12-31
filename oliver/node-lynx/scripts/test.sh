@@ -51,6 +51,7 @@ if [[ -n "${TASM_MODULE:-}" ]]; then
   fi
   node test/headless_mts_modules.js
   node test/headless_auto_size.js
+  node test/headless_ready_frame.js
 fi
 node test/cli_debug_router_no_initial_template.js
 node test/open_card_source_policy.js

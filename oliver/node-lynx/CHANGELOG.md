@@ -1,5 +1,8 @@
 # CHANGELOG
 
+## 0.1.10
+1. [Feature] Check screenshot readiness with `waitForFrame({})` or `render --timing-policy auto`. Read engine timing with `getAllTimingInfo()` or `--timing <path>`. Timeout and cancellation return the latest available frame.
+
 ## 0.1.9
 1. [BugFix] Fix missing glyphs in mixed-script screenshots by loading ICU data from `icudtl.dat` next to the native addon. On Linux, statically linked Fontconfig finds installed fallback fonts for CJK text and emoji.
 

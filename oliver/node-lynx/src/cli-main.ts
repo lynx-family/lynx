@@ -5,7 +5,11 @@ import {
   HeadlessOpenCardManager,
   WindowedOpenCardManager,
 } from './open-card-manager';
-import { HeadlessLynxView } from './headless-lynx-view';
+import {
+  encodeRgbaPng,
+  FrameWaitOptions,
+  HeadlessLynxView,
+} from './headless-lynx-view';
 import { LynxEnv, LynxLogLevel } from './lynx-env';
 import { WindowedLynxView } from './windowed-lynx-view';
 
@@ -21,10 +25,12 @@ type CliOptions = {
   initialTemplate?: TemplateInput;
   outputPath: string;
   tracePath?: string;
+  timingPath?: string;
+  frameWait?: FrameWaitOptions;
   width: number;
   height: number;
   devicePixelRatio: number;
-  timeoutMs: number;
+  timeoutMs?: number;
   screenshotDelayMs: number;
   title: string;
   debugRouter: boolean;
@@ -63,8 +69,14 @@ Options:
   --allow-any-open-card-source     Let DebugRouter OpenCard load local files and loopback or private hosts.
                                    By default OpenCard only loads public http(s) URLs.
   --log-level <level>              Lynx log level: verbose, debug, info, warning, error, fatal, or silent.
-  --timeout <ms>                   Load and frame timeout. Defaults to ${DEFAULT_TIMEOUT_MS}.
-  --screenshot-delay <ms>          Delay after first frame before screenshot. Defaults to ${DEFAULT_SCREENSHOT_DELAY_MS}.
+  --timeout <ms>                   Override load (default ${DEFAULT_TIMEOUT_MS} ms) and readiness (default 3000 ms) deadlines.
+  --screenshot-delay <ms>          First-frame delay or readiness window. Defaults to ${DEFAULT_SCREENSHOT_DELAY_MS} ms.
+  --timing <path>                  Save engine timing JSON.
+  --timing-flag <name>             Wait for this __lynx_timing_flag instead of Actual FMP.
+  --timing-policy <policy>         auto (default), required (default with a flag), or ignore.
+  --settle-ms <ms>                 Stable pixels and size. Overrides --screenshot-delay, 0 disables.
+  Any of the last three enables readiness. SIGINT/SIGTERM captures the latest frame during the wait.
+  Partial frames are saved with diagnostics and exit 1. No frame means no PNG.
   -h, --help                       Show this help message.`);
 }
 
@@ -150,10 +162,12 @@ function parseArgs(argv: string[]): CliOptions | undefined {
   let initialTemplate: TemplateInput | undefined;
   let outputPath = 'screenshot.png';
   let tracePath: string | undefined;
+  let timingPath: string | undefined;
+  let frameWait: FrameWaitOptions | undefined;
   let width = DEFAULT_WIDTH;
   let height = DEFAULT_HEIGHT;
   let devicePixelRatio = DEFAULT_DPR;
-  let timeoutMs = DEFAULT_TIMEOUT_MS;
+  let timeoutMs: number | undefined;
   let screenshotDelayMs = DEFAULT_SCREENSHOT_DELAY_MS;
   let title = 'Node Lynx Preview';
   let debugRouter = true;
@@ -204,6 +218,24 @@ function parseArgs(argv: string[]): CliOptions | undefined {
       width = parsePositiveNumber(result.value, 'width');
       if (result.consumed) {
         index++;
+      }
+    } else if (/^--(timing(-policy|-flag)?|settle-ms)(=|$)/.test(arg)) {
+      const { value, consumed } = readOptionValue(args, index, arg);
+      if (consumed) index++;
+      if (arg === '--timing' || arg.startsWith('--timing=')) {
+        timingPath = path.resolve(value);
+        continue;
+      }
+      frameWait ??= {};
+      if (arg.startsWith('--settle-ms')) {
+        frameWait.settleMs = parseNonNegativeNumber(value, 'settle-ms');
+      } else if (arg.startsWith('--timing-flag')) {
+        if (!value.trim()) throw new Error('--timing-flag must be non-empty');
+        frameWait.timingFlag = value;
+      } else {
+        if (!['auto', 'required', 'ignore'].includes(value))
+          throw new Error('Invalid --timing-policy');
+        frameWait.timingPolicy = value as FrameWaitOptions['timingPolicy'];
       }
     } else if (arg === '--trace' || arg.startsWith('--trace=')) {
       const result = readOptionValue(args, index, arg);
@@ -280,6 +312,15 @@ function parseArgs(argv: string[]): CliOptions | undefined {
     }
   }
 
+  if (frameWait || timingPath) {
+    if (mode !== 'render' || !initialTemplate)
+      throw new Error('Frame options require render with a bundle');
+    const paths = [path.resolve(outputPath), tracePath];
+    if (initialTemplate.templateKind === 'path')
+      paths.push(path.resolve(initialTemplate.templateSource));
+    if (timingPath && paths.includes(timingPath))
+      throw new Error('--timing must differ from the bundle, PNG and trace');
+  }
   if (tracePath) {
     if (!initialTemplate) {
       throw new Error('--trace requires a Lynx bundle path or URL');
@@ -303,6 +344,8 @@ function parseArgs(argv: string[]): CliOptions | undefined {
     initialTemplate,
     outputPath,
     tracePath,
+    frameWait,
+    timingPath,
     width,
     height,
     devicePixelRatio,
@@ -679,11 +722,38 @@ async function runCommand(
   });
   try {
     await loadTemplateIntoView(view, options);
-    const png = await view.screenshot({ settleMs: options.screenshotDelayMs });
+    const { frameWait, timingPath, screenshotDelayMs: settleMs } = options;
+    let png: Buffer;
+    let incomplete: string | undefined;
+    if (frameWait) {
+      const controller = new AbortController();
+      const { signal } = controller;
+      const abort = () => controller.abort();
+      process.once('SIGINT', abort);
+      process.once('SIGTERM', abort);
+      try {
+        const wait = { settleMs, ...frameWait, signal };
+        const { frame, ...status } = await view.waitForFrame(wait);
+        png = encodeRgbaPng(frame.width, frame.height, frame.data);
+        if (status.ready) console.log(JSON.stringify(status));
+        else incomplete = JSON.stringify(status);
+      } finally {
+        process.off('SIGINT', abort);
+        process.off('SIGTERM', abort);
+      }
+    } else {
+      png = await view.screenshot({ settleMs });
+    }
+    if (timingPath) {
+      const timing = JSON.stringify(view.getAllTimingInfo(), null, 2);
+      await fs.promises.mkdir(path.dirname(timingPath), { recursive: true });
+      await fs.promises.writeFile(timingPath, timing);
+    }
     await stopTrace?.();
     await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
     await fs.promises.writeFile(outputPath, png);
     console.log(`Headless Lynx screenshot written to: ${outputPath}`);
+    if (incomplete) throw new Error(incomplete);
     if (options.debugRouter) {
       console.log('Headless Lynx is waiting for SIGINT or SIGTERM to exit.');
       await waitForExitSignal(debugRouterClose?.promise);

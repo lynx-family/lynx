@@ -1,5 +1,7 @@
 import {
   CaptureFrameOptions,
+  FrameWaitOptions,
+  FrameWaitResult,
   HeadlessLynxView,
   HeadlessLynxViewOptions,
   NativeFrame,
@@ -157,8 +159,14 @@ export class LynxTemplateRenderer {
     return this.view.captureFrame(options);
   }
 
-  public waitForFrame(timeoutMs?: number): Promise<void> {
-    return this.view.waitForFrame(timeoutMs);
+  public getAllTimingInfo() {
+    return this.view.getAllTimingInfo();
+  }
+
+  public waitForFrame(timeoutMs?: number): Promise<void>;
+  public waitForFrame(options: FrameWaitOptions): Promise<FrameWaitResult>;
+  public waitForFrame(options?: number | FrameWaitOptions) {
+    return this.view.waitForFrame(options);
   }
 
   public screenshot(
