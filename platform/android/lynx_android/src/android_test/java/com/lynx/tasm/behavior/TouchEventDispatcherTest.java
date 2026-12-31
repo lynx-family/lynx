@@ -16,6 +16,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import android.graphics.Matrix;
 import android.graphics.PointF;
 import android.os.SystemClock;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.lynx.react.bridge.DynamicFromArray;
@@ -414,6 +415,145 @@ public class TouchEventDispatcherTest {
     task.get();
   }
 
+  @Test
+  public void testPanInterceptUsesFirstPointerId() throws Exception {
+    FutureTask<Void> task = new FutureTask<>(() -> {
+      UIView target = addTouchTarget(mOwner.getRootUI(), 11, 20);
+      target.setPanInterceptDirection(EventTarget.PanInterceptDirection.Horizontal.ordinal());
+      target.setPanInterceptScope(EventTarget.PanInterceptScope.Descendants.ordinal());
+      MotionEvent.PointerProperties pointer = new MotionEvent.PointerProperties();
+      pointer.toolType = MotionEvent.TOOL_TYPE_FINGER;
+      MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+      coords.y = 45;
+      coords.pressure = 1;
+      MotionEvent.PointerProperties[] pointers = {pointer};
+      MotionEvent.PointerCoords[] coordinates = {coords};
+
+      for (int id : new int[] {0, 6}) {
+        pointer.id = id;
+        long downTime = SystemClock.uptimeMillis();
+        long eventTime = downTime;
+        for (int action :
+            new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP}) {
+          coords.x = action == MotionEvent.ACTION_DOWN ? 35 : 95;
+          MotionEvent event = MotionEvent.obtain(downTime, eventTime, action, 1, pointers,
+              coordinates, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+          try {
+            mDispatcher.onTouchEvent(event, null);
+            if (action == MotionEvent.ACTION_MOVE) {
+              assertTrue("Horizontal pan should be intercepted for pointer " + id,
+                  target.getView().onInterceptTouchEvent(event));
+            }
+          } finally {
+            event.recycle();
+          }
+          eventTime += 10;
+        }
+      }
+    }, null);
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(task);
+    task.get();
+  }
+
+  @Test
+  public void testFirstPointerMoveUsesCurrentIndex() throws Exception {
+    FutureTask<Void> task = new FutureTask<>(() -> {
+      UIView target = addTouchTarget(mOwner.getRootUI(), 11, 20);
+      target.setPanInterceptDirection(EventTarget.PanInterceptDirection.Horizontal.ordinal());
+      target.setPanInterceptScope(EventTarget.PanInterceptScope.Descendants.ordinal());
+      mDispatcher.setTapSlop(20);
+
+      for (boolean multiTouch : new boolean[] {false, true}) {
+        mDispatcher.setEnableMultiTouch(multiTouch);
+        long downTime = SystemClock.uptimeMillis();
+        sendMotionEvent(
+            obtainPointerEvent(downTime, 0, MotionEvent.ACTION_DOWN, new int[] {6}, 35));
+        sendMotionEvent(obtainPointerEvent(downTime, 10,
+            MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+            new int[] {6, 2}, 35, 35));
+        assertEquals(LynxTouchEvent.kPseudoStateActive, target.getPseudoStatus());
+
+        LynxEventEmitter emitter = mock(LynxEventEmitter.class);
+        mContext.setEventEmitter(emitter);
+        MotionEvent move =
+            obtainPointerEvent(downTime, 20, MotionEvent.ACTION_MOVE, new int[] {2, 6}, 35, 95);
+        try {
+          mDispatcher.onTouchEvent(move, null);
+          assertTrue("Pan interception with multi-touch " + multiTouch,
+              target.getView().onInterceptTouchEvent(move));
+          assertEquals(LynxTouchEvent.kPseudoStateNone, target.getPseudoStatus());
+          if (!multiTouch) {
+            ArgumentCaptor<LynxTouchEvent> captured = ArgumentCaptor.forClass(LynxTouchEvent.class);
+            verify(emitter).sendTouchEvent(captured.capture());
+            assertTouchEvent(captured.getValue(), "touchmove", target, 95, 45, 75, 15);
+          }
+        } finally {
+          move.recycle();
+        }
+        sendMotionEvent(
+            obtainPointerEvent(downTime, 30, MotionEvent.ACTION_CANCEL, new int[] {2, 6}, 35, 95));
+      }
+    }, null);
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(task);
+    task.get();
+  }
+
+  @Test
+  public void testReusedFirstPointerIdDoesNotInterceptPan() throws Exception {
+    FutureTask<Void> task = new FutureTask<>(() -> {
+      UIView target = addTouchTarget(mOwner.getRootUI(), 11, 20);
+      target.setPanInterceptDirection(EventTarget.PanInterceptDirection.Horizontal.ordinal());
+      target.setPanInterceptScope(EventTarget.PanInterceptScope.Descendants.ordinal());
+      int secondPointerDown =
+          MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+      // An unshifted ACTION_POINTER_UP lifts the pointer at index 0.
+      int firstIndexUp = MotionEvent.ACTION_POINTER_UP;
+
+      for (boolean multiTouch : new boolean[] {false, true}) {
+        mDispatcher.setEnableMultiTouch(multiTouch);
+        long downTime = SystemClock.uptimeMillis();
+        sendMotionEvent(
+            obtainPointerEvent(downTime, 0, MotionEvent.ACTION_DOWN, new int[] {6}, 35));
+        sendMotionEvent(
+            obtainPointerEvent(downTime, 10, secondPointerDown, new int[] {6, 7}, 35, 55));
+        sendMotionEvent(obtainPointerEvent(downTime, 20, firstIndexUp, new int[] {6, 7}, 35, 55));
+        if (multiTouch) {
+          assertEquals(LynxTouchEvent.kPseudoStateNone, target.getPseudoStatus());
+        }
+        // The remaining pointer can move to the original first pointer's down point.
+        sendMotionEvent(
+            obtainPointerEvent(downTime, 30, MotionEvent.ACTION_MOVE, new int[] {7}, 35));
+        assertTrue(mDispatcher.isTouchMoving());
+        sendMotionEvent(
+            obtainPointerEvent(downTime, 40, secondPointerDown, new int[] {7, 6}, 35, 35));
+        sendMotionEvent(obtainPointerEvent(downTime, 50, firstIndexUp, new int[] {7, 6}, 35, 35));
+
+        LynxEventEmitter emitter = mock(LynxEventEmitter.class);
+        mContext.setEventEmitter(emitter);
+        MotionEvent move =
+            obtainPointerEvent(downTime, 60, MotionEvent.ACTION_MOVE, new int[] {6}, 95);
+        try {
+          mDispatcher.onTouchEvent(move, null);
+          assertFalse("Pan interception with multi-touch " + multiTouch,
+              target.getView().onInterceptTouchEvent(move));
+          ArgumentCaptor<LynxTouchEvent> captured = ArgumentCaptor.forClass(LynxTouchEvent.class);
+          if (multiTouch) {
+            verify(emitter).sendMultiTouchEvent(captured.capture());
+          } else {
+            verify(emitter).sendTouchEvent(captured.capture());
+          }
+          assertEquals("touchmove", captured.getValue().getName());
+        } finally {
+          move.recycle();
+        }
+        sendMotionEvent(
+            obtainPointerEvent(downTime, 70, MotionEvent.ACTION_CANCEL, new int[] {6}, 95));
+      }
+    }, null);
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(task);
+    task.get();
+  }
+
   private void assertTouchSequence(int terminalAction, String terminalEventName, int tapSlop,
       int movedPseudoState) throws Exception {
     FutureTask<Void> task = new FutureTask<>(() -> {
@@ -465,12 +605,32 @@ public class TouchEventDispatcherTest {
   }
 
   private void sendMotionEvent(long downTime, long delay, int action, float x, float y) {
-    MotionEvent event = MotionEvent.obtain(downTime, downTime + delay, action, x, y, 0);
+    sendMotionEvent(MotionEvent.obtain(downTime, downTime + delay, action, x, y, 0));
+  }
+
+  private void sendMotionEvent(MotionEvent event) {
     try {
       mDispatcher.onTouchEvent(event, null);
     } finally {
       event.recycle();
     }
+  }
+
+  private static MotionEvent obtainPointerEvent(
+      long downTime, long delay, int action, int[] pointerIds, float... xs) {
+    MotionEvent.PointerProperties[] pointers = new MotionEvent.PointerProperties[pointerIds.length];
+    MotionEvent.PointerCoords[] coordinates = new MotionEvent.PointerCoords[pointerIds.length];
+    for (int i = 0; i < pointerIds.length; i++) {
+      pointers[i] = new MotionEvent.PointerProperties();
+      pointers[i].id = pointerIds[i];
+      pointers[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+      coordinates[i] = new MotionEvent.PointerCoords();
+      coordinates[i].x = xs[i];
+      coordinates[i].y = 45;
+      coordinates[i].pressure = 1;
+    }
+    return MotionEvent.obtain(downTime, downTime + delay, action, pointerIds.length, pointers,
+        coordinates, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
   }
 
   private static void assertTouchEvent(LynxTouchEvent event, String name, UIView target,

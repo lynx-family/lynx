@@ -66,6 +66,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public class TouchEventDispatcher {
+  private static final int INVALID_POINTER_ID = -1;
+
   private static class EventTargetDetail {
     private final EventTarget mActiveUI;
     private final PointF mDownPoint;
@@ -158,6 +160,7 @@ public class TouchEventDispatcher {
   private EventTarget mPreTarget;
   private String mPreTargetInlineCSSText;
   private Point mFirstFingerDownPoint;
+  private int mFirstPointerId = INVALID_POINTER_ID;
   private UIGroup mActiveEventRootUI;
   private boolean mDispatchInCurrentLynxPageOnly;
   private boolean mIsPlatformGestureActive = false;
@@ -540,6 +543,7 @@ public class TouchEventDispatcher {
     mTouchMoved = false;
     mTouchMoving = false;
     mShouldCheckMove = true;
+    mFirstPointerId = ev.getPointerId(0);
     mDownPoint = new PointF(ev.getX(), ev.getY());
     mGestureRecognized = false;
     mPrePoint = new PointF(ev.getX(), ev.getY());
@@ -603,13 +607,13 @@ public class TouchEventDispatcher {
   private boolean onTouchMove(MotionEvent ev, int index) {
     boolean res = false;
     boolean firstTouchMoved = false;
-    EventTargetDetail detail = mActiveUIMap.get(ev.getPointerId(index));
+    int pointerId = ev.getPointerId(index);
+    EventTargetDetail detail = mActiveUIMap.get(pointerId);
     if (detail != null) {
+      boolean isFirstPointer = pointerId == mFirstPointerId;
       PointF prePoint = detail.getPrePoint();
       PointF downPoint = detail.getDownPoint();
-      // TODO(hexionghui): Fix the problem: In single-finger mode, the pressing position of the
-      // first finger and the current position of the last finger are always used to determine
-      // whether to move.
+      // Single-touch mode uses the sequence's first down point even after that finger lifts.
       if (!mEnableMultiTouch) {
         downPoint = mDownPoint;
       }
@@ -619,11 +623,9 @@ public class TouchEventDispatcher {
         if (Math.abs(downPoint.x - ev.getX(index)) > mTapSlop
             || Math.abs(downPoint.y - ev.getY(index)) > mTapSlop) {
           mTouchMoved = true;
-          if (ev.getPointerId(index) == 0) {
-            firstTouchMoved = true;
-          }
+          firstTouchMoved = isFirstPointer;
         }
-        if (ev.getPointerId(index) == 0) {
+        if (isFirstPointer) {
           float absDeltaX = Math.abs(downPoint.x - ev.getX(index));
           float absDeltaY = Math.abs(downPoint.y - ev.getY(index));
           if (!mPanGestureRecognized && (absDeltaX > 10 || absDeltaY > 10)) {
@@ -772,6 +774,7 @@ public class TouchEventDispatcher {
     mTouchMoved = false;
     mTouchMoving = false;
     mShouldCheckMove = true;
+    mFirstPointerId = INVALID_POINTER_ID;
     mHasMultiTouch = false;
     mActiveUIMap.clear();
     mActiveTargetMap.clear();
@@ -798,8 +801,10 @@ public class TouchEventDispatcher {
 
   private PointF moveEventToChildLynxPage(MotionEvent ev) {
     PointF originalLocation = new PointF(ev.getX(), ev.getY());
-    ev.setLocation(
-        mFirstLynxTouchEvent.getViewPoint().getX(), mFirstLynxTouchEvent.getViewPoint().getY());
+    // setLocation offsets the whole MotionEvent relative to pointer index 0.
+    Point childLocation =
+        convertToViewPoint(mActiveUI, new Point(originalLocation.x, originalLocation.y));
+    ev.setLocation(childLocation.getX(), childLocation.getY());
     return originalLocation;
   }
 
@@ -932,9 +937,14 @@ public class TouchEventDispatcher {
 
   // dispatch event for tap, click, longpress.
   private void dispatchEvent(EventTarget target, String eventName, MotionEvent ev) {
+    dispatchEvent(target, eventName, ev, 0);
+  }
+
+  private void dispatchEvent(
+      EventTarget target, String eventName, MotionEvent ev, int pointerIndex) {
     recordTouchFrame(eventName, ev);
-    mTargetPoint = convertToViewPoint(mActiveUI, new Point(ev.getX(0), ev.getY(0)));
-    LynxTouchEvent.Point touchEventPoint = new LynxTouchEvent.Point(ev.getX(0), ev.getY(0));
+    Point touchEventPoint = new Point(ev.getX(pointerIndex), ev.getY(pointerIndex));
+    mTargetPoint = convertToViewPoint(mActiveUI, touchEventPoint);
     LynxTouchEvent.Point pagePoint = touchEventPoint;
     PointF point = LynxUIHelper.convertPointFromUIToScreen(
         mUIOwner.getRootUI(), new PointF(pagePoint.getX(), pagePoint.getY()));
@@ -1071,10 +1081,10 @@ public class TouchEventDispatcher {
     });
   }
 
-  private boolean shouldTriggerMove(MotionEvent ev) {
+  private boolean shouldTriggerMove(MotionEvent ev, int pointerIndex) {
     if (mShouldCheckMove) {
-      float distanceX = ev.getX(0) - mDownPoint.x;
-      float distanceY = ev.getY(0) - mDownPoint.y;
+      float distanceX = ev.getX(pointerIndex) - mDownPoint.x;
+      float distanceY = ev.getY(pointerIndex) - mDownPoint.y;
       if (Math.abs(distanceX) > mMoveSlop || Math.abs(distanceY) > mMoveSlop) {
         mShouldCheckMove = false;
         return true;
@@ -1172,7 +1182,9 @@ public class TouchEventDispatcher {
   }
 
   public void handleTouchMove(MotionEvent ev) {
-    if (shouldTriggerMove(ev)) {
+    // Fall back to index 0 to keep dispatching moves after the first finger lifts.
+    int pointerIndex = Math.max(ev.findPointerIndex(mFirstPointerId), 0);
+    if (shouldTriggerMove(ev, pointerIndex)) {
       mTouchMoving = true;
       if (mEnableMultiTouch) {
         JavaOnlyMap map = new JavaOnlyMap();
@@ -1182,10 +1194,8 @@ public class TouchEventDispatcher {
           }
         }
         dispatchEvent(EVENT_TOUCH_MOVE, ev, map);
-      } else {
-        if (onTouchMove(ev, 0)) {
-          dispatchEvent(mActiveUI, EVENT_TOUCH_MOVE, ev);
-        }
+      } else if (onTouchMove(ev, pointerIndex)) {
+        dispatchEvent(mActiveUI, EVENT_TOUCH_MOVE, ev, pointerIndex);
       }
     }
 
@@ -1206,15 +1216,22 @@ public class TouchEventDispatcher {
 
   public void handleOtherTouchUp(MotionEvent ev) {
     int index = ev.getActionIndex();
+    int pointerId = ev.getPointerId(index);
+    boolean firstPointerUp = pointerId == mFirstPointerId;
+    if (firstPointerUp) {
+      mFirstPointerId = INVALID_POINTER_ID;
+      // The remaining pointers can move without waiting on the first pointer.
+      mShouldCheckMove = false;
+    }
     if (mEnableMultiTouch) {
-      if (ev.getPointerId(index) == 0) {
+      if (firstPointerUp) {
         onActionUpOrCancel(ev);
       }
       JavaOnlyMap map = new JavaOnlyMap();
       addMap(map, ev, index);
       dispatchEvent(EVENT_TOUCH_END, ev, map);
     }
-    mActiveUIMap.remove(ev.getPointerId(index));
+    mActiveUIMap.remove(pointerId);
 
     if (mActiveUI != null && mActiveUI.getChildrenLynxPageUI() != null) {
       UIBody childLynxPageUI = (UIBody) mActiveUI.getChildrenLynxPageUI().get(
@@ -1755,6 +1772,7 @@ public class TouchEventDispatcher {
     mCanConsumeSlideEvent = false;
     mConsumeSlideEvent = EventTarget.EnableStatus.Undefined;
     mActiveUI = null;
+    mFirstPointerId = INVALID_POINTER_ID;
     mFocusedUI = null;
     mActiveClickList.clear();
   }
