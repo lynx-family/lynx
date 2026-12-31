@@ -19,6 +19,7 @@
 #include "build/build_config.h"
 #include "clay/fml/logging.h"
 #include "clay/gfx/image/image_descriptor.h"
+#include "clay/gfx/image/image_source.h"
 #include "clay/gfx/rendering_backend.h"
 #if OS_ANDROID
 #include "clay/gfx/shared_image/android_native_fence_sync.h"
@@ -31,11 +32,6 @@
 #include "clay/ui/common/isolate.h"
 #if OS_HARMONY
 #include "clay/gfx/shared_image/native_image_image_backing.h"
-#endif
-#if defined(ENABLE_SKITY) && !defined(ENABLE_SKITY_CODEC) && \
-    (OS_ANDROID || OS_IOS)
-#define CLAY_USE_PLATFORM_BITMAP_DECODER
-#include "clay/gfx/image/image_source.h"
 #endif
 #ifdef ENABLE_SKITY
 #ifdef ENABLE_SKITY_CODEC
@@ -226,7 +222,7 @@ const char* DecodeBitmap(GrDataPtr data, ClayBitmap* out) {
   auto source = ImageDescriptor::Create(std::move(data));
   if (!source) return "Invalid image data.";
   auto pixels = source->DecodeFrame(source->width(), source->height()).image;
-#elif defined(CLAY_USE_PLATFORM_BITMAP_DECODER)
+#elif defined(CLAY_USE_PLATFORM_BITMAP_CODEC)
   auto pixels =
       ImageSource::DecodeToPixmap(DATA_GET_DATA(data), DATA_GET_SIZE(data));
 #elif defined(ENABLE_SKITY_CODEC)
@@ -241,7 +237,7 @@ const char* DecodeBitmap(GrDataPtr data, ClayBitmap* out) {
 #else
   return "Image decoding requires Skity codec support.";
 #endif
-#if !defined(ENABLE_SKITY) || defined(CLAY_USE_PLATFORM_BITMAP_DECODER) || \
+#if !defined(ENABLE_SKITY) || defined(CLAY_USE_PLATFORM_BITMAP_CODEC) || \
     defined(ENABLE_SKITY_CODEC)
   return MakeClayBitmap(std::move(pixels), out) ? nullptr
                                                 : "Failed to decode image";
@@ -1026,7 +1022,8 @@ CLAY_EXTERN_C bool ClayDecodeDataUrlImage(const char* data_url, size_t length,
 CLAY_EXTERN_C bool ClayEncodeBitmap(const ClayBitmap* bitmap,
                                     ClayImageFormat encoding,
                                     float compress_ratio, ClayDataHolder* out) {
-#if defined(ENABLE_SKITY) && !defined(ENABLE_SKITY_CODEC)
+#if defined(ENABLE_SKITY) && !defined(ENABLE_SKITY_CODEC) && \
+    !defined(CLAY_USE_PLATFORM_BITMAP_CODEC)
   return false;
 #else
   if (!bitmap || !out || !bitmap->pixels.ptr || bitmap->width == 0 ||
@@ -1064,6 +1061,14 @@ CLAY_EXTERN_C bool ClayEncodeBitmap(const ClayBitmap* bitmap,
   };
   out->user_data = data.release();
 #else
+#ifdef CLAY_USE_PLATFORM_BITMAP_CODEC
+  if (encoding != kClayImageFormatJPEG && encoding != kClayImageFormatPNG) {
+    return false;
+  }
+  // Keep platform encoder quality within its accepted range, including NaN.
+  auto data = ImageSource::EncodeBitmap(
+      *bitmap, encoding, std::min(1.f, std::max(0.f, compress_ratio)));
+#else
   std::shared_ptr<skity::Codec> codec;
   switch (encoding) {
     case kClayImageFormatJPEG:
@@ -1087,6 +1092,7 @@ CLAY_EXTERN_C bool ClayEncodeBitmap(const ClayBitmap* bitmap,
                        skity::ColorType::kRGBA);
   // Skity does not expose encoding quality options; JPEG uses quality 100.
   auto data = codec->Encode(&pixmap);
+#endif
   if (!data) {
     return false;
   }
@@ -1099,7 +1105,7 @@ CLAY_EXTERN_C bool ClayEncodeBitmap(const ClayBitmap* bitmap,
   out->user_data = shared_ptr_holder;
 #endif  // ENABLE_SKITY
   return true;
-#endif  // ENABLE_SKITY && !ENABLE_SKITY_CODEC
+#endif
 }
 
 }  // namespace clay

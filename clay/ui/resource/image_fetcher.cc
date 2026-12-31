@@ -15,6 +15,7 @@
 #include "clay/common/service/service_manager.h"
 #include "clay/gfx/image/animated_image.h"
 #include "clay/gfx/image/base_image.h"
+#include "clay/gfx/image/platform_image.h"
 #include "clay/gfx/image/static_image.h"
 #include "clay/gfx/image/svg_image.h"
 #include "clay/net/loader/resource_loader.h"
@@ -259,7 +260,7 @@ uint64_t ImageFetcher::FetchSVGImageWithContent(const std::string& content,
 }
 
 std::shared_ptr<skity::Image> ImageFetcher::LoadImage(const std::string& url) {
-#ifndef ENABLE_SKITY_CODEC
+#if !defined(ENABLE_SKITY_CODEC) && !defined(CLAY_USE_PLATFORM_BITMAP_CODEC)
   return nullptr;
 #else
   std::string trimmed_url = url::TrimUrl(url);
@@ -270,9 +271,13 @@ std::shared_ptr<skity::Image> ImageFetcher::LoadImage(const std::string& url) {
     return nullptr;
   }
   auto raw_resource = loader->LoadSync(trimmed_url, ResourceType::kImage, true);
-  if (!raw_resource.data) {
+  if (!raw_resource.data || !raw_resource.length) {
     return nullptr;
   }
+#ifdef CLAY_USE_PLATFORM_BITMAP_CODEC
+  auto pixel = PlatformImage::DecodeToPixmap(raw_resource.data.get(),
+                                             raw_resource.length);
+#else
   auto data = skity::Data::MakeWithProc(raw_resource.data.get(),
                                         raw_resource.length, nullptr, nullptr);
   auto codec = skity::Codec::MakeFromData(data);
@@ -281,12 +286,13 @@ std::shared_ptr<skity::Image> ImageFetcher::LoadImage(const std::string& url) {
   }
   codec->SetData(data);
   auto pixel = codec->Decode();
+#endif
   if (!pixel) {
     return nullptr;
   }
 
   return skity::Image::MakeImage(pixel);
-#endif  // ENABLE_SKITY_CODEC
+#endif
 }
 
 void ImageFetcher::OnFetchFinish(const std::string& request_key,
