@@ -34,6 +34,12 @@ export const LynxResourceType = {
 export interface HeadlessLynxViewOptions {
   /** Enable the background JavaScript runtime. Defaults to true. */
   enableJSRuntime?: boolean;
+  /**
+   * Defaults to enabled on builds with Canvas and an active JS runtime.
+   * Set to false for untrusted templates. Canvas can load local files
+   * independently of the view's resource fetcher.
+   */
+  enableCanvas?: boolean;
   /** A fixed logical width, or 'auto' to measure the page. */
   width?: number | 'auto';
   /** A fixed logical height, or 'auto' to measure the page. */
@@ -134,6 +140,7 @@ type NativeHeadlessLynxView = NativeTemplateLoader & {
   _sendTouchEvent(eventName: string, tag: number): void;
   _setErrorHandler(handler?: NativeErrorHandler): void;
   _waitForFrame(): Promise<void>;
+  _waitForCanvasStartup?(): Promise<void> | undefined;
   _forceFrame(): void;
   _captureFrame(
     metadata?: boolean
@@ -152,6 +159,7 @@ export type NativeErrorHandler = (
 ) => void;
 
 export type NativeBinding = {
+  supportsCanvas?: boolean;
   HeadlessLynxViewNative: new (
     resourcesPath: string,
     width: number | 'auto',
@@ -165,7 +173,8 @@ export type NativeBinding = {
     nativeModuleMethods?: string[][],
     mtsModuleMethods?: string[][],
     maxWidth?: number,
-    maxHeight?: number
+    maxHeight?: number,
+    enableCanvas?: boolean
   ) => NativeHeadlessLynxView;
   initGlobalEnv(
     enableDevtool: boolean,
@@ -690,6 +699,7 @@ export class HeadlessLynxView {
   private readonly native: NativeHeadlessLynxView;
   private readonly timeoutMs: number;
   private readonly adaptive: boolean;
+  private readonly enableCanvas: boolean;
   private readonly devicePixelRatio: number;
   private readonly resourceFetcher: ResourceFetcher;
   private destroyed = false;
@@ -745,6 +755,30 @@ export class HeadlessLynxView {
 
     const { bts, mts } = selectModuleMethods(options);
     const binding = loadNodeLynxNativeBinding();
+    const enableJSRuntime = options.enableJSRuntime ?? true;
+    const {
+      enableCanvas = binding.supportsCanvas === true && enableJSRuntime,
+    } = options;
+    if (typeof enableCanvas !== 'boolean') {
+      throw new TypeError('enableCanvas must be a boolean');
+    }
+    if (enableCanvas) {
+      if (!binding.supportsCanvas) {
+        throw new Error('This node-lynx build does not support Canvas');
+      }
+      if (!enableJSRuntime) {
+        throw new Error('Canvas requires enableJSRuntime');
+      }
+      if (
+        options.nativeModules &&
+        'CanvasNativeModule' in options.nativeModules
+      ) {
+        throw new Error(
+          'CanvasNativeModule is reserved when Canvas is enabled'
+        );
+      }
+    }
+    this.enableCanvas = enableCanvas;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.resourceFetcher = options.resourceFetcher ?? defaultResourceFetcher;
     this.native = new binding.HeadlessLynxViewNative(
@@ -755,12 +789,13 @@ export class HeadlessLynxView {
       this.resourceFetcher,
       options.resourceRootPaths ?? [],
       options.groupName ?? '',
-      options.enableJSRuntime ?? true,
+      enableJSRuntime,
       options.nativeModules,
       bts,
       mts,
       options.maxWidth ?? 0,
-      options.maxHeight ?? 0
+      options.maxHeight ?? 0,
+      enableCanvas
     );
     if (options.onErrorOccurred) {
       this.native._setErrorHandler(options.onErrorOccurred);
@@ -911,6 +946,12 @@ export class HeadlessLynxView {
     this.assertAlive();
     const settleMs = resolveScreenshotSettleMs(options.settleMs);
     await this.waitForFrame();
+    // The page background can arrive while the initial JS is still creating
+    // the first Canvas context. Start settling after that work has finished.
+    if (this.enableCanvas && settleMs > 0) {
+      const ready = this.native._waitForCanvasStartup?.();
+      if (ready) await withTimeout(ready, this.timeoutMs, 'Canvas startup');
+    }
     if (this.adaptive) {
       await delay(settleMs);
       await this.waitForFrame();

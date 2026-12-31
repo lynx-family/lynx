@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "core/public/jsb/extension_module_factory.h"
 #include "core/public/jsb/native_module_factory.h"
 #include "oliver/node-lynx/native/headless_native_module_bridge.h"
 #include "platform/embedder/lynx_group_priv.h"
@@ -50,20 +51,28 @@ HostModuleView::HostModuleView(
   loader->SetResourceFetcherHolder(view.resource_fetcher_holder);
   settings.resource_loader = std::move(loader);
 
-  // Both hooks run again on Page.reload. Each shell gets new callback
-  // state, and the previous shell's replies are discarded.
-  settings.native_module_manager_creator = [bridge] {
-    auto manager = std::make_unique<pub::LynxNativeModuleManager>();
-    auto factory = std::make_unique<runtime::NativeModuleFactory>();
-    InstallMtsModules(bridge, *factory);
-    manager->SetModuleFactory(std::move(factory));
-    return manager;
-  };
+  // Both hooks run again on Page.reload. Reset(true) detaches the old
+  // runtime before the new shell creates its modules and extensions.
+  settings.native_module_manager_creator =
+      [this, bridge, modules = builder->extension_modules_] {
+        if (extensions_) extensions_->OnLynxViewDestroy();
+        extensions_ = CreateExtensions(modules);
+        auto manager = std::make_unique<pub::LynxNativeModuleManager>();
+        if (!bridge) return manager;
+        auto factory = std::make_unique<runtime::NativeModuleFactory>();
+        InstallMtsModules(bridge, *factory);
+        manager->SetModuleFactory(std::move(factory));
+        return manager;
+      };
   auto& renderer = view.lynx_template_renderer;
   renderer = std::make_unique<embedder::LynxTemplateRenderer>(
       settings, ui->GetUIDelegate(), nullptr, nullptr,
-      [bridge](auto, auto, const auto& manager, const auto&) {
-        InstallBtsModules(bridge, manager);
+      [this, bridge](auto, auto, const auto& manager, const auto& js_runner) {
+        if (bridge) InstallBtsModules(bridge, manager);
+        if (extensions_) {
+          manager->SetExtensionModuleFactory(extensions_);
+          extensions_->OnRuntimeInit(js_runner);
+        }
       });
   renderer->SetInputEventTarget(ui->GetInputEventTarget());
   renderer->SetTemplateVerification([](uint8_t* data, size_t size,
@@ -87,6 +96,7 @@ HostModuleView::HostModuleView(
 
 HostModuleView::~HostModuleView() {
   if (view.lynx_ui_renderer) view.lynx_ui_renderer->PrepareForDestroy();
+  if (extensions_) extensions_->OnLynxViewDestroy();
   view.lynx_template_renderer.reset();
   view.lynx_view_clients.reset();
   view.lynx_ui_renderer.reset();
