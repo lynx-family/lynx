@@ -4,6 +4,8 @@
 
 #include "devtool/lynx_devtool/element/helper_util.h"
 
+#include <string_view>
+
 #include "base/include/sorted_for_each.h"
 
 namespace lynx {
@@ -257,6 +259,75 @@ std::vector<std::string> GetAnimationNames(const std::string& value,
   return animation_names;
 }
 
+std::vector<const InspectorPropertyEntry*> GetOrderedCSSProperties(
+    const InspectorStyleSheet& sheet) {
+  const auto& properties = sheet.css_properties_;
+  std::vector<const InspectorPropertyEntry*> result;
+  result.reserve(properties.size());
+  if (sheet.property_order_.empty()) {
+    for (const auto& entry : properties) {
+      result.push_back(&entry);
+    }
+    return result;
+  }
+
+  // Equal keys form one group in the multimap. Consume one occurrence each
+  // time that name appears in the recorded order.
+  std::unordered_map<std::string_view, decltype(properties.begin())> next;
+  for (const auto& name : sheet.property_order_) {
+    auto [cursor, inserted] = next.try_emplace(name, properties.end());
+    auto& it = cursor->second;
+    if (inserted) it = properties.equal_range(name).first;
+    if (it != properties.end() && it->first == name) {
+      result.push_back(&*it);
+      ++it;
+    }
+  }
+  return result;
+}
+
+Json::Value CSSRangeToJson(const Range& range) {
+  Json::Value result(Json::objectValue);
+  result["startLine"] = range.start_line_;
+  result["startColumn"] = range.start_column_;
+  result["endLine"] = range.end_line_;
+  result["endColumn"] = range.end_column_;
+  return result;
+}
+
+Json::Value BuildCSSStyle(const InspectorStyleSheet& sheet,
+                          CSSStyleFormat format) {
+  Json::Value style(Json::objectValue);
+  style["styleSheetId"] = sheet.style_sheet_id_;
+  style["cssText"] = sheet.css_text_;
+  style["range"] = CSSRangeToJson(sheet.style_value_range_);
+  style["shorthandEntries"] = Json::arrayValue;
+  auto& properties = style["cssProperties"];
+  properties = Json::arrayValue;
+  if (sheet.property_order_.empty()) return style;
+
+  const bool style_text = format == CSSStyleFormat::kStyleText;
+  for (const auto* entry : GetOrderedCSSProperties(sheet)) {
+    const auto& detail = entry->second;
+    Json::Value property(Json::objectValue);
+    property["name"] = style_text ? detail.name_ : entry->first;
+    property["value"] = CSSPropertyValueForProtocol(
+        !style_text && entry->first == "animation"
+            ? NormalizeAnimationString(detail.value_)
+            : detail.value_,
+        detail.important_);
+    if (detail.important_) property["important"] = true;
+    if (!style_text || !detail.disabled_)
+      property["implicit"] = detail.implicit_;
+    property["disabled"] = detail.disabled_;
+    property["parsedOk"] = detail.parsed_ok_;
+    property["text"] = detail.text_;
+    property["range"] = CSSRangeToJson(detail.property_range_);
+    properties.append(std::move(property));
+  }
+  return style;
+}
+
 void MergeCSSStyle(Json::Value& res,
                    const lynx::devtool::InspectorStyleSheet& style_sheet,
                    bool enable_css_selector) {
@@ -291,11 +362,7 @@ void MergeCSSStyle(Json::Value& res,
     media_item["text"] = style_sheet.media_text_;
     media_item["source"] = "mediaRule";
     media_item["styleSheetId"] = style_sheet.style_sheet_id_;
-    media_item["range"] = Json::Value(Json::ValueType::objectValue);
-    media_item["range"]["startLine"] = style_sheet.media_range_.start_line_;
-    media_item["range"]["startColumn"] = style_sheet.media_range_.start_column_;
-    media_item["range"]["endLine"] = style_sheet.media_range_.end_line_;
-    media_item["range"]["endColumn"] = style_sheet.media_range_.end_column_;
+    media_item["range"] = CSSRangeToJson(style_sheet.media_range_);
     rule["media"].append(media_item);
   }
   rule["supports"] = Json::Value(Json::ValueType::arrayValue);
@@ -304,14 +371,7 @@ void MergeCSSStyle(Json::Value& res,
     supports_item["text"] = style_sheet.supports_text_;
     supports_item["active"] = true;
     supports_item["styleSheetId"] = style_sheet.style_sheet_id_;
-    supports_item["range"] = Json::Value(Json::ValueType::objectValue);
-    supports_item["range"]["startLine"] =
-        style_sheet.supports_range_.start_line_;
-    supports_item["range"]["startColumn"] =
-        style_sheet.supports_range_.start_column_;
-    supports_item["range"]["endLine"] = style_sheet.supports_range_.end_line_;
-    supports_item["range"]["endColumn"] =
-        style_sheet.supports_range_.end_column_;
+    supports_item["range"] = CSSRangeToJson(style_sheet.supports_range_);
     rule["supports"].append(supports_item);
   }
   if (!style_sheet.layers_.empty()) {
@@ -328,64 +388,9 @@ void MergeCSSStyle(Json::Value& res,
   rule["selectorList"]["selectors"] = Json::Value(Json::ValueType::arrayValue);
   Json::Value text(Json::ValueType::objectValue);
   text["text"] = style_name;
-  text["range"] = Json::ValueType::objectValue;
-  text["range"]["startLine"] = style_sheet.style_name_range_.start_line_;
-  text["range"]["startColumn"] = style_sheet.style_name_range_.start_column_;
-  text["range"]["endLine"] = style_sheet.style_name_range_.end_line_;
-  text["range"]["endColumn"] = style_sheet.style_name_range_.end_column_;
-  rule["selectorList"]["selectors"].append(text);
-  Json::Value style(Json::ValueType::objectValue);
-  Json::Value temp(Json::ValueType::objectValue);
-  style["styleSheetId"] = style_sheet.style_sheet_id_;
-  style["cssProperties"] = Json::Value(Json::ValueType::arrayValue);
-  style["shorthandEntries"] = Json::Value(Json::ValueType::arrayValue);
-  style["range"] = Json::ValueType::objectValue;
-  style["range"]["startLine"] = style_sheet.style_value_range_.start_line_;
-  style["range"]["endLine"] = style_sheet.style_value_range_.start_line_;
-  style["range"]["startColumn"] = style_sheet.style_value_range_.start_column_;
-  style["range"]["endColumn"] = style_sheet.style_value_range_.end_column_;
-  auto& css_properties =
-      const_cast<lynx::devtool::InspectorStyleSheet&>(style_sheet)
-          .css_properties_;
-  for (auto& item : css_properties) item.second.looped_ = false;
-  for (const auto& name : style_sheet.property_order_) {
-    auto iter_range = css_properties.equal_range(name);
-    for (auto it = iter_range.first; it != iter_range.second; ++it) {
-      if (it->second.looped_) continue;
-      CSSPropertyDetail& css_property_detail = it->second;
-      css_property_detail.looped_ = true;
-      temp["name"] = name;
-      std::string value;
-      if (name == "animation") {
-        value = NormalizeAnimationString(css_property_detail.value_);
-      } else {
-        value = css_property_detail.value_;
-      }
-      temp["value"] =
-          CSSPropertyValueForProtocol(value, css_property_detail.important_);
-      if (css_property_detail.important_) {
-        temp["important"] = true;
-      } else {
-        temp.removeMember("important");
-      }
-      temp["implicit"] = css_property_detail.implicit_;
-      temp["disabled"] = css_property_detail.disabled_;
-      temp["parsedOk"] = css_property_detail.parsed_ok_;
-      temp["text"] = css_property_detail.text_;
-      temp["range"] = Json::ValueType::objectValue;
-      temp["range"]["startLine"] =
-          css_property_detail.property_range_.start_line_;
-      temp["range"]["startColumn"] =
-          css_property_detail.property_range_.start_column_;
-      temp["range"]["endLine"] = css_property_detail.property_range_.end_line_;
-      temp["range"]["endColumn"] =
-          css_property_detail.property_range_.end_column_;
-      style["cssProperties"].append(temp);
-      break;
-    }
-  }
-  style["cssText"] = style_sheet.css_text_;
-  rule["style"] = style;
+  text["range"] = CSSRangeToJson(style_sheet.style_name_range_);
+  rule["selectorList"]["selectors"].append(std::move(text));
+  rule["style"] = BuildCSSStyle(style_sheet, CSSStyleFormat::kMatchedOrInline);
   rule["styleSheetId"] = style_sheet.style_sheet_id_;
   matchedCSSRule["rule"] = rule;
   res.append(matchedCSSRule);

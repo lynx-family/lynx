@@ -32,6 +32,17 @@ void MergeCSSStyle(Json::Value& res,
                    const lynx::devtool::InspectorStyleSheet& style_sheet,
                    bool enable_css_selector);
 
+using InspectorPropertyEntry = std::pair<const std::string, CSSPropertyDetail>;
+// Pointers refer to the input sheet. Without a recorded declaration order,
+// engine-side consumers use the properties in storage order.
+std::vector<const InspectorPropertyEntry*> GetOrderedCSSProperties(
+    const InspectorStyleSheet& sheet);
+
+enum class CSSStyleFormat { kMatchedOrInline, kStyleText };
+Json::Value CSSRangeToJson(const Range& range);
+Json::Value BuildCSSStyle(const InspectorStyleSheet& sheet,
+                          CSSStyleFormat format);
+
 void ReplaceDefaultComputedStyle(
     std::unordered_map<std::string, std::string>& dict,
     const std::unordered_multimap<

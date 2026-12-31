@@ -5,14 +5,15 @@
 #include "devtool/lynx_devtool/element/element_helper.h"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 
 #include "base/include/log/logging.h"
+#include "base/include/string/string_utils.h"
 #include "core/inspector/style_sheet.h"
 #include "core/public/pipeline_option.h"
-#include "core/renderer/css/css_decoder.h"
 #include "core/renderer/css/css_fragment.h"
 #include "core/renderer/css/css_parser_token.h"
 #include "core/renderer/css/css_property.h"
@@ -35,47 +36,34 @@ const char* kLynxMimeType = "text/html";
 const char* kPaddingCurlyBrackets = " {";
 
 bool IsAnimationNameLegal(lynx::tasm::Element* ptr, std::string name) {
-  bool res = false;
-  lynx::tasm::Element* style = ElementInspector::StyleRoot(ptr);
-  CHECK_NULL_AND_LOG_RETURN_VALUE(style, "style is null", res);
-  auto animation_map = ElementInspector::GetAnimationMap(style);
-  if (animation_map.find(name) != animation_map.end()) {
-    res = true;
-  }
-  return res;
+  Element* style = ElementInspector::StyleRoot(ptr);
+  CHECK_NULL_AND_LOG_RETURN_VALUE(style, "style is null", false);
+  const auto& animations = ElementInspector::GetAnimationMap(style);
+  return animations.find(name) != animations.end();
 }
 
 bool IsAnimationValueLegal(lynx::tasm::Element* ptr,
                            std::string animation_value) {
-  bool res = false;
-
-  std::vector<std::string> animation;
-  static std::vector<std::string> animation_key = {"animation-name",
-                                                   "animation-duration",
-                                                   "animation-timing-function",
-                                                   "animation-delay",
-                                                   "animation-iteration-count",
-                                                   "animation-direction",
-                                                   "animation-fill-mode",
-                                                   "animation-play-state"};
-  for (size_t i = 0; i < animation_value.length(); i++) {
-    int pos = static_cast<int>(animation_value.find(' ', i));
-    if (pos == -1) pos = static_cast<int>(animation_value.length());
-    if (!animation_value.substr(i, pos - i).empty())
-      animation.push_back(animation_value.substr(i, pos - i));
-    i = pos;
+  static constexpr const char* kKeys[] = {"animation-name",
+                                          "animation-duration",
+                                          "animation-timing-function",
+                                          "animation-delay",
+                                          "animation-iteration-count",
+                                          "animation-direction",
+                                          "animation-fill-mode",
+                                          "animation-play-state"};
+  const auto parts = base::SplitToStringViews(animation_value);
+  if (parts.empty() || parts.size() > std::size(kKeys) ||
+      !IsAnimationNameLegal(ptr, std::string(parts.front()))) {
+    return false;
   }
-  bool flag = IsAnimationNameLegal(ptr, animation[0]);
-  for (size_t i = 1; i < animation.size(); i++) {
-    if (flag) {
-      flag =
-          InspectorCSSHelper::IsAnimationLegal(animation_key[i], animation[i]);
-    } else {
-      break;
+  for (size_t i = 1; i < parts.size(); ++i) {
+    if (!InspectorCSSHelper::IsAnimationLegal(kKeys[i],
+                                              std::string(parts[i]))) {
+      return false;
     }
   }
-  if (flag) res = true;
-  return res;
+  return true;
 }
 
 Element* ElementHelper::GetPreviousNode(Element* ptr) {
@@ -96,6 +84,49 @@ Element* ElementHelper::GetPreviousNode(Element* ptr) {
 }
 
 namespace {
+
+constexpr char kClassSeparators[] = " \t\n\r\f";
+
+Json::Value StyleSheetHeader(int owner, bool is_inline, int end_line,
+                             int length) {
+  Json::Value header(Json::objectValue);
+  header["styleSheetId"] = std::to_string(owner);
+  header["ownerNode"] = owner;
+  header["sourceURL"] = is_inline ? kLynxLocalUrl : "";
+  header["origin"] = is_inline ? "regular" : "inspector";
+  header["isInline"] = is_inline;
+  if (is_inline) header["isMutable"] = true;
+  header["title"] = "";
+  header["disabled"] = false;
+  header["startLine"] = 0;
+  header["startColumn"] = 0;
+  header["endLine"] = end_line;
+  header["endColumn"] = 0;
+  header["length"] = length;
+  return header;
+}
+
+Json::Value InvalidRuleText() {
+  Json::Value result(Json::objectValue);
+  result["error"] = "Invalid CSS rule text";
+  return result;
+}
+
+Range SelectorSourceRange(std::string_view text, int line, int column) {
+  Range result{line, line, column, column};
+  for (size_t i = 0; i < text.size(); ++i) {
+    const char c = text[i];
+    if (c == '\r' || c == '\n') {
+      if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
+      ++result.end_line_;
+      result.end_column_ = 0;
+    } else if (base::IsUtf8Start(c)) {
+      // DevTools columns count UTF-16 code units in the source text.
+      result.end_column_ += base::InlineUTF8SequenceLength(c) == 4 ? 2 : 1;
+    }
+  }
+  return result;
+}
 
 Json::Value BuildLayerData(const css::CascadeLayer* layer,
                            unsigned int& layer_count) {
@@ -121,6 +152,92 @@ bool HasCSSVariableTokenForDevtool(
       value.data(), static_cast<uint32_t>(value.length()), configs};
   parser.ParseVariable();
   return parser.HasMetVarToken();
+}
+
+bool IsCustomCSSProperty(const CSSPropertyDetail& property) {
+  return tasm::CSSProperty::IsCustomProperty(property.name_.data(),
+                                             property.name_.size());
+}
+
+bool ShouldApplyCSSProperty(const CSSPropertyDetail& property, bool custom,
+                            const tasm::CSSParserConfigs& configs) {
+  return !property.disabled_ &&
+         (property.parsed_ok_ || property.important_ || custom ||
+          HasCSSVariableTokenForDevtool(property.value_, configs));
+}
+
+std::string ClassAttributeText(const std::vector<std::string>& classes) {
+  std::string text;
+  for (size_t i = 0; i < classes.size(); ++i) {
+    if (i != 0) text += ' ';
+    const auto& name = classes[i];
+    text.append(name, !name.empty() && name.front() == '.' ? 1 : 0);
+  }
+  return text;
+}
+
+void AppendOrderedAttributes(
+    Json::Value& attributes, const std::vector<std::string>& names,
+    const std::unordered_map<std::string, std::string>& values) {
+  for (const auto& name : names) {
+    auto it = values.find(name);
+    if (it != values.end()) {
+      attributes.append(name);
+      attributes.append(it->second);
+    }
+  }
+}
+
+void AppendElementContent(std::string& output, Element* element, int depth) {
+  CHECK_NULL_AND_LOG_RETURN(element, "element is null");
+  const auto* inspector = element->inspector_attribute();
+  CHECK_NULL_AND_LOG_RETURN(inspector, "inspector_attribute is null");
+  const std::string indent(std::max(depth, 0), '\t');
+  output.append(indent).append("<").append(inspector->local_name_);
+  auto append_attribute = [&](std::string_view name, const std::string& value) {
+    output += ' ';
+    output.append(name).append("=\"");
+    for (const char c : value) {
+      switch (c) {
+        case '&':
+          output += "&amp;";
+          break;
+        case '"':
+          output += "&quot;";
+          break;
+        case '<':
+          output += "&lt;";
+          break;
+        case '>':
+          output += "&gt;";
+          break;
+        default:
+          output += c;
+      }
+    }
+    output += '"';
+  };
+  if (!inspector->class_order_.empty()) {
+    append_attribute("class", ClassAttributeText(inspector->class_order_));
+  }
+  if (!inspector->selector_id_.empty()) {
+    append_attribute("id", inspector->selector_id_);
+  }
+  if (!inspector->inline_style_sheet_.property_order_.empty()) {
+    append_attribute("style", inspector->inline_style_sheet_.css_text_);
+  }
+  for (const auto& name : inspector->attr_order_) {
+    auto it = inspector->attr_map_.find(name);
+    if (it != inspector->attr_map_.end()) append_attribute(name, it->second);
+  }
+  output += ">\n";
+  for (Element* child : element->GetChildren()) {
+    AppendElementContent(output, child, depth + 1);
+  }
+  output.append(indent)
+      .append("</")
+      .append(inspector->local_name_)
+      .append(">\n");
 }
 
 void SetDocumentChildren(Json::Value& res, Element* ptr, int depth) {
@@ -178,19 +295,8 @@ void SyncAttributeSourceForNewPipeline(Element* element,
       return;
     }
     lynx::tasm::ClassList classes;
-    std::string class_name;
-    for (const char& c : value) {
-      if (c != ' ') {
-        class_name += c;
-      } else if (!class_name.empty()) {
-        classes.emplace_back(class_name.c_str(),
-                             static_cast<uint32_t>(class_name.length()));
-        class_name.clear();
-      }
-    }
-    if (!class_name.empty()) {
-      classes.emplace_back(class_name.c_str(),
-                           static_cast<uint32_t>(class_name.length()));
+    for (auto name : base::SplitToStringViews(value, kClassSeparators)) {
+      classes.emplace_back(name.data(), static_cast<uint32_t>(name.size()));
     }
     element->SetClasses(std::move(classes));
   } else if (name == "id") {
@@ -219,58 +325,15 @@ void SyncInlineStyleSourceForNewPipeline(
   }
 
   std::string filtered_css_text;
-  std::unordered_map<std::string, size_t> consumed_properties;
-  for (const auto& name : style_sheet.property_order_) {
-    auto iter_range = style_sheet.css_properties_.equal_range(name);
-    auto it = iter_range.first;
-    const auto consumed_count = consumed_properties[name]++;
-    for (size_t i = 0; it != iter_range.second && i < consumed_count;
-         ++i, ++it) {
-    }
-    if (it == iter_range.second) {
-      continue;
-    }
-    const auto& property = it->second;
-    const bool important = property.important_;
-    const bool is_custom_property = lynx::tasm::CSSProperty::IsCustomProperty(
-        property.name_.c_str(), static_cast<uint32_t>(property.name_.length()));
-    if (property.disabled_) {
-      continue;
-    }
-    const bool has_variable_token =
-        !property.parsed_ok_ && !is_custom_property &&
-        HasCSSVariableTokenForDevtool(property.value_, configs);
-    if (!property.parsed_ok_ && !important && !is_custom_property &&
-        !has_variable_token) {
-      continue;
-    }
-    filtered_css_text +=
-        property.name_ + ":" + property.value_ +
-        (important && !is_custom_property ? " !important;" : ";");
+  for (const auto* entry : GetOrderedCSSProperties(style_sheet)) {
+    const auto& property = entry->second;
+    const bool custom = IsCustomCSSProperty(property);
+    if (!ShouldApplyCSSProperty(property, custom, configs)) continue;
+    filtered_css_text.append(property.name_)
+        .append(":")
+        .append(property.value_);
+    filtered_css_text += property.important_ && !custom ? " !important;" : ";";
   }
-
-  if (style_sheet.property_order_.empty()) {
-    for (const auto& property : style_sheet.css_properties_) {
-      const auto& p = property.second;
-      const bool important = p.important_;
-      const bool is_custom_property = lynx::tasm::CSSProperty::IsCustomProperty(
-          p.name_.c_str(), static_cast<uint32_t>(p.name_.length()));
-      if (p.disabled_) {
-        continue;
-      }
-      const bool has_variable_token =
-          !p.parsed_ok_ && !is_custom_property &&
-          HasCSSVariableTokenForDevtool(p.value_, configs);
-      if (!p.parsed_ok_ && !important && !is_custom_property &&
-          !has_variable_token) {
-        continue;
-      }
-      filtered_css_text +=
-          p.name_ + ":" + p.value_ +
-          (important && !is_custom_property ? " !important;" : ";");
-    }
-  }
-
   if (!filtered_css_text.empty()) {
     element->SetRawInlineStyles(
         lynx::base::String(filtered_css_text.c_str(),
@@ -285,25 +348,14 @@ void AddPropertyDetailToStyleSources(Element* element,
                                      lynx::tasm::StyleMap& parsed_styles,
                                      lynx::tasm::StyleMap& important_styles,
                                      lynx::tasm::CSSVariableMap& css_vars) {
-  if (property.disabled_) {
-    return;
-  }
-
-  const std::string& value = property.value_;
+  const auto& value = property.value_;
   const bool important = property.important_;
-  const bool is_custom_property = lynx::tasm::CSSProperty::IsCustomProperty(
-      property.name_.c_str(), static_cast<uint32_t>(property.name_.length()));
+  const bool is_custom_property = IsCustomCSSProperty(property);
 
   auto* element_manager = element->element_manager();
   CHECK_NULL_AND_LOG_RETURN(element_manager, "element_manager is null");
   const auto& configs = element_manager->GetCSSParserConfigs();
-  const bool has_variable_token = !property.parsed_ok_ && !is_custom_property &&
-                                  HasCSSVariableTokenForDevtool(value, configs);
-  if (!property.parsed_ok_ && !important && !is_custom_property &&
-      !has_variable_token) {
-    return;
-  }
-
+  if (!ShouldApplyCSSProperty(property, is_custom_property, configs)) return;
   const auto& name = property.name_;
   auto id = lynx::tasm::CSSProperty::GetPropertyID(name);
   if (lynx::tasm::CSSProperty::IsPropertyValid(id)) {
@@ -327,37 +379,6 @@ void AddPropertyDetailToStyleSources(Element* element,
   }
 }
 
-void CollectStyleSheetSourcesForNewPipeline(
-    Element* element, const InspectorStyleSheet& style_sheet,
-    lynx::tasm::StyleMap& parsed_styles, lynx::tasm::StyleMap& important_styles,
-    lynx::tasm::CSSVariableMap& css_vars) {
-  CHECK_NULL_AND_LOG_RETURN(element, "element is null");
-
-  std::unordered_map<std::string, size_t> consumed_properties;
-  for (const auto& name : style_sheet.property_order_) {
-    auto iter_range = style_sheet.css_properties_.equal_range(name);
-    auto it = iter_range.first;
-    const auto consumed_count = consumed_properties[name]++;
-    for (size_t i = 0; it != iter_range.second && i < consumed_count;
-         ++i, ++it) {
-    }
-    if (it == iter_range.second) {
-      continue;
-    }
-    AddPropertyDetailToStyleSources(element, it->second, parsed_styles,
-                                    important_styles, css_vars);
-  }
-
-  if (!style_sheet.property_order_.empty()) {
-    return;
-  }
-
-  for (const auto& property : style_sheet.css_properties_) {
-    AddPropertyDetailToStyleSources(element, property.second, parsed_styles,
-                                    important_styles, css_vars);
-  }
-}
-
 void SyncSelectorStyleTokenForDevTool(
     Element* element, const fml::RefPtr<lynx::tasm::CSSParseToken>& token,
     const InspectorStyleSheet& style_sheet) {
@@ -367,8 +388,10 @@ void SyncSelectorStyleTokenForDevTool(
   lynx::tasm::StyleMap parsed_styles;
   lynx::tasm::StyleMap important_styles;
   lynx::tasm::CSSVariableMap css_vars;
-  CollectStyleSheetSourcesForNewPipeline(element, style_sheet, parsed_styles,
-                                         important_styles, css_vars);
+  for (const auto* entry : GetOrderedCSSProperties(style_sheet)) {
+    AddPropertyDetailToStyleSources(element, entry->second, parsed_styles,
+                                    important_styles, css_vars);
+  }
   token->SetAttributes(std::move(parsed_styles));
   token->SetImportantAttributes(std::move(important_styles));
   token->SetStyleVariables(std::move(css_vars));
@@ -396,23 +419,8 @@ void CollectCustomPropertiesForLegacyPipeline(
                            static_cast<uint32_t>(value.length())));
   };
 
-  std::unordered_map<std::string, size_t> consumed_properties;
-  for (const auto& name : style_sheet.property_order_) {
-    auto iter_range = style_sheet.css_properties_.equal_range(name);
-    auto it = iter_range.first;
-    const auto consumed_count = consumed_properties[name]++;
-    for (size_t i = 0; it != iter_range.second && i < consumed_count;
-         ++i, ++it) {
-    }
-    if (it != iter_range.second) {
-      collect_property(it->second);
-    }
-  }
-
-  if (style_sheet.property_order_.empty()) {
-    for (const auto& property : style_sheet.css_properties_) {
-      collect_property(property.second);
-    }
+  for (const auto* entry : GetOrderedCSSProperties(style_sheet)) {
+    collect_property(entry->second);
   }
 }
 
@@ -656,62 +664,39 @@ void ElementHelper::SetJsonValueOfNode(Element* ptr, Json::Value& value) {
     value["parentId"] = ElementInspector::NodeId(parent);
   }
 
-  value["attributes"] = Json::Value(Json::ValueType::arrayValue);
-  for (const std::string& name : ElementInspector::AttrOrder(ptr)) {
-    value["attributes"].append(Json::Value(name));
-    value["attributes"].append(
-        Json::Value(ElementInspector::AttrMap(ptr).at(name)));
+  const auto* inspector = ptr->inspector_attribute();
+  CHECK_NULL_AND_LOG_RETURN(inspector, "inspector_attribute is null");
+  auto& attributes = value["attributes"];
+  attributes = Json::arrayValue;
+  AppendOrderedAttributes(attributes, inspector->attr_order_,
+                          inspector->attr_map_);
+  AppendOrderedAttributes(attributes, inspector->data_order_,
+                          inspector->data_map_);
+  AppendOrderedAttributes(attributes, inspector->event_order_,
+                          inspector->event_map_);
+  if (!inspector->class_order_.empty()) {
+    attributes.append("class");
+    attributes.append(ClassAttributeText(inspector->class_order_));
   }
-  for (const std::string& name : ElementInspector::DataOrder(ptr)) {
-    value["attributes"].append(Json::Value(name));
-    value["attributes"].append(
-        Json::Value(ElementInspector::DataMap(ptr).at(name)));
-  }
-  for (const std::string& name : ElementInspector::EventOrder(ptr)) {
-    value["attributes"].append(Json::Value(name));
-    value["attributes"].append(
-        Json::Value(ElementInspector::EventMap(ptr).at(name)));
-  }
-  if (!ElementInspector::ClassOrder(ptr).empty()) {
-    value["attributes"].append(Json::Value("class"));
-    std::string temp;
-    for (const std::string& str : ElementInspector::ClassOrder(ptr)) {
-      temp += str.substr(1);
-      if (str != ElementInspector::ClassOrder(ptr).back()) {
-        temp += " ";
-      }
-    }
-    value["attributes"].append(Json::Value(temp));
-  }
-  if (!ElementInspector::GetInlineStyleSheet(ptr).css_properties_.empty()) {
-    value["attributes"].append(Json::Value("style"));
-    value["attributes"].append(
-        Json::Value(ElementInspector::GetInlineStyleSheet(ptr).css_text_));
+  if (!inspector->inline_style_sheet_.css_properties_.empty()) {
+    attributes.append("style");
+    attributes.append(inspector->inline_style_sheet_.css_text_);
   }
   if (ElementInspector::IsNeedEraseId(ptr)) {
-    value["attributes"].append(Json::Value("fake-element"));
-    value["attributes"].append(Json::Value("true"));
+    attributes.append("fake-element");
+    attributes.append("true");
   }
-
-  auto* inspector_attribute = ptr->inspector_attribute();
-  CHECK_NULL_AND_LOG_RETURN(inspector_attribute, "inspector_attribute is null");
-
-  if (inspector_attribute->wrapper_component_) {
-    value["attributes"].append(Json::Value("wrapper-component"));
-    value["attributes"].append(Json::Value("true"));
+  if (inspector->wrapper_component_) {
+    attributes.append("wrapper-component");
+    attributes.append("true");
   }
-
-  // If element is plug, then append the corresponding slot name to the
-  // attributes.
-  if (!inspector_attribute->slot_name_.empty()) {
-    value["attributes"].append(Json::Value("slot"));
-    value["attributes"].append(inspector_attribute->slot_name_.c_str());
+  if (!inspector->slot_name_.empty()) {
+    attributes.append("slot");
+    attributes.append(inspector->slot_name_);
   }
-
-  if (!inspector_attribute->parent_component_name_.empty()) {
-    value["attributes"].append(Json::Value("parent-component"));
-    value["attributes"].append(
-        inspector_attribute->parent_component_name_.c_str());
+  if (!inspector->parent_component_name_.empty()) {
+    attributes.append("parent-component");
+    attributes.append(inspector->parent_component_name_);
   }
 }
 
@@ -853,7 +838,7 @@ std::pair<bool, Json::Value> ElementHelper::GetKeyframesRule(
     return std::make_pair(false, keyframes_rule);
   }
 
-  for (InspectorKeyframe part : animation) {
+  for (const auto& part : animation) {
     Json::Value keyframe = Json::Value(Json::ValueType::objectValue);
     keyframe["keyText"] = Json::Value(Json::ValueType::objectValue);
     keyframe["keyText"]["text"] = part.key_text_;
@@ -862,7 +847,7 @@ std::pair<bool, Json::Value> ElementHelper::GetKeyframesRule(
     keyframe["style"]["styleSheetId"] = part.style_.style_sheet_id_;
     keyframe["style"]["cssProperties"] =
         Json::Value(Json::ValueType::arrayValue);
-    for (std::string prop : part.style_.property_order_) {
+    for (const auto& prop : part.style_.property_order_) {
       Json::Value property = Json::Value(Json::ValueType::objectValue);
       property["name"] = prop;
       auto it = part.style_.css_properties_.find(prop);
@@ -873,7 +858,7 @@ std::pair<bool, Json::Value> ElementHelper::GetKeyframesRule(
     }
     keyframe["style"]["shorthandEntries"] =
         Json::Value(Json::ValueType::arrayValue);
-    for (auto entry : part.style_.shorthand_entries_) {
+    for (const auto& entry : part.style_.shorthand_entries_) {
       Json::Value shorthand_entry = Json::Value(Json::ValueType::objectValue);
       shorthand_entry["name"] = entry.first;
       shorthand_entry["value"] = entry.second.value_;
@@ -901,59 +886,9 @@ Json::Value ElementHelper::GetInlineStyleOfNode(Element* ptr) {
     return result;
   }
 
-  InspectorStyleSheet inline_style_sheet =
-      ElementInspector::GetInlineStyleSheet(ptr);
-  if (inline_style_sheet.empty) {
-    return result;
-  }
-
-  result["shorthandEntries"] = Json::Value(Json::ValueType::arrayValue);
-  result["cssProperties"] = Json::Value(Json::ValueType::arrayValue);
-  Json::Value temp(Json::ValueType::objectValue);
-  Json::Value range(Json::ValueType::objectValue);
-  auto& css_properties = inline_style_sheet.css_properties_;
-  for (auto& item : css_properties) item.second.looped_ = false;
-  for (const std::string& name : inline_style_sheet.property_order_) {
-    auto iter_range = css_properties.equal_range(name);
-    for (auto it = iter_range.first; it != iter_range.second; ++it) {
-      if (it->second.looped_) continue;
-      CSSPropertyDetail& css_property_detail = it->second;
-      css_property_detail.looped_ = true;
-      temp["name"] = name;
-      std::string value;
-      if (name == "animation") {
-        value = NormalizeAnimationString(css_property_detail.value_);
-      } else {
-        value = css_property_detail.value_;
-      }
-      temp["value"] =
-          CSSPropertyValueForProtocol(value, css_property_detail.important_);
-      if (css_property_detail.important_) {
-        temp["important"] = true;
-      } else {
-        temp.removeMember("important");
-      }
-      temp["implicit"] = css_property_detail.implicit_;
-      temp["disabled"] = css_property_detail.disabled_;
-      temp["parsedOk"] = css_property_detail.parsed_ok_;
-      temp["text"] = css_property_detail.text_;
-      range["startLine"] = css_property_detail.property_range_.start_line_;
-      range["startColumn"] = css_property_detail.property_range_.start_column_;
-      range["endLine"] = css_property_detail.property_range_.end_line_;
-      range["endColumn"] = css_property_detail.property_range_.end_column_;
-      temp["range"] = range;
-      result["cssProperties"].append(temp);
-      break;
-    }
-  }
-  range["startLine"] = inline_style_sheet.style_value_range_.start_line_;
-  range["startColumn"] = inline_style_sheet.style_value_range_.start_column_;
-  range["endLine"] = inline_style_sheet.style_value_range_.end_line_;
-  range["endColumn"] = inline_style_sheet.style_value_range_.end_column_;
-  result["range"] = range;
-  result["cssText"] = inline_style_sheet.css_text_;
-  result["styleSheetId"] = inline_style_sheet.style_sheet_id_;
-  return result;
+  const auto& sheet = ElementInspector::GetInlineStyleSheet(ptr);
+  if (sheet.empty) return result;
+  return BuildCSSStyle(sheet, CSSStyleFormat::kMatchedOrInline);
 }
 
 Json::Value ElementHelper::GetBackGroundColorsOfNode(Element* ptr) {
@@ -1174,11 +1109,8 @@ Json::Value ElementHelper::GetInheritedCSSRulesOfNode(Element* ptr) {
 
 Json::Value ElementHelper::GetAttributesImpl(Element* ptr) {
   Json::Value attrs_array(Json::ValueType::arrayValue);
-  for (const std::string& attr_name : ElementInspector::AttrOrder(ptr)) {
-    attrs_array.append(Json::Value(attr_name.c_str()));
-    attrs_array.append(
-        Json::Value(ElementInspector::AttrMap(ptr).at(attr_name)));
-  }
+  AppendOrderedAttributes(attrs_array, ElementInspector::AttrOrder(ptr),
+                          ElementInspector::AttrMap(ptr));
   if (!ElementInspector::ClassOrder(ptr).empty()) {
     attrs_array.append(Json::Value("class"));
     attrs_array.append(ElementHelper::GetAttributesAsTextOfNode(ptr, "class"));
@@ -1192,78 +1124,21 @@ Json::Value ElementHelper::GetAttributesImpl(Element* ptr) {
 
 Json::Value ElementHelper::GetAttributesAsTextOfNode(Element* ptr,
                                                      const std::string& name) {
-  std::string res;
-  if (name == "class") {
-    for (const std::string& c : ElementInspector::ClassOrder(ptr)) {
-      res += c.substr(1);
-      if (c != ElementInspector::ClassOrder(ptr).back()) {
-        res += " ";
-      }
-    }
-  } else if (name == "style") {
-    res = ElementInspector::GetInlineStyleSheet(ptr).css_text_;
-  } else if (name == "id") {
-    res = ElementInspector::SelectorId(ptr);
-  } else if (ElementInspector::AttrMap(ptr).find(name) !=
-             ElementInspector::AttrMap(ptr).end()) {
-    res = ElementInspector::AttrMap(ptr).at(name);
-  }
-  return Json::Value(res);
+  if (name == "class")
+    return ClassAttributeText(ElementInspector::ClassOrder(ptr));
+  if (name == "style")
+    return ElementInspector::GetInlineStyleSheet(ptr).css_text_;
+  if (name == "id") return ElementInspector::SelectorId(ptr);
+  const auto& attributes = ElementInspector::AttrMap(ptr);
+  const auto it = attributes.find(name);
+  return it == attributes.end() ? Json::Value("") : Json::Value(it->second);
 }
 
 Json::Value ElementHelper::GetStyleSheetAsText(
     const InspectorStyleSheet& style_sheet) {
-  Json::Value content;
-  Json::Value styles(Json::ValueType::objectValue);
-  Json::Value range(Json::ValueType::objectValue);
-  Json::Value property(Json::ValueType::objectValue);
-  styles["styleSheetId"] = style_sheet.style_sheet_id_;
-  styles["cssText"] = style_sheet.css_text_;
-  range["startLine"] = style_sheet.style_value_range_.start_line_;
-  range["startColumn"] = style_sheet.style_value_range_.start_column_;
-  range["endLine"] = style_sheet.style_value_range_.end_line_;
-  range["endColumn"] = style_sheet.style_value_range_.end_column_;
-  styles["range"] = range;
-  styles["cssProperties"] = Json::ValueType::arrayValue;
-  styles["shorthandEntries"] = Json::ValueType::arrayValue;
-
-  auto css_properties = style_sheet.css_properties_;
-  for (auto& item : css_properties) item.second.looped_ = false;
-  for (const std::string& name : style_sheet.property_order_) {
-    auto iter_range = css_properties.equal_range(name);
-    for (auto it = iter_range.first; it != iter_range.second; ++it) {
-      if (it->second.looped_) continue;
-      CSSPropertyDetail& css_property_detail = it->second;
-      css_property_detail.looped_ = true;
-      property["name"] = css_property_detail.name_;
-      property["value"] = CSSPropertyValueForProtocol(
-          css_property_detail.value_, css_property_detail.important_);
-      if (css_property_detail.important_) {
-        property["important"] = true;
-      } else {
-        property.removeMember("important");
-      }
-      if (css_property_detail.disabled_) {
-        property.removeMember("implicit");
-        property["disabled"] = css_property_detail.disabled_;
-      } else {
-        property["implicit"] = css_property_detail.implicit_;
-        property["disabled"] = css_property_detail.disabled_;
-      }
-      property["parsedOk"] = css_property_detail.parsed_ok_;
-      property["text"] = css_property_detail.text_;
-      range["startLine"] = css_property_detail.property_range_.start_line_;
-      range["startColumn"] = css_property_detail.property_range_.start_column_;
-      range["endLine"] = css_property_detail.property_range_.end_line_;
-      range["endColumn"] = css_property_detail.property_range_.end_column_;
-      property["range"] = range;
-      styles["cssProperties"].append(property);
-      break;
-    }
-  }
-  content["styles"] = Json::ValueType::arrayValue;
-  content["styles"].append(styles);
-  Json::Value msg(Json::ValueType::objectValue);
+  Json::Value content(Json::objectValue);
+  content["styles"].append(
+      BuildCSSStyle(style_sheet, CSSStyleFormat::kStyleText));
   return content;
 }
 
@@ -1302,18 +1177,10 @@ Json::Value ElementHelper::GetStyleSheetAsTextOfNode(
 
 void ElementHelper::SetInlineStyleTexts(Element* ptr, const std::string& text,
                                         const Range& range, Element* root) {
-  InspectorStyleSheet pre_style_sheet =
-      ElementInspector::GetInlineStyleSheet(ptr);
-  InspectorStyleSheet modified_style_sheet =
-      StyleTextParser(ptr, text, pre_style_sheet);
-  ElementInspector::SetInlineStyleSheet(ptr, modified_style_sheet);
-  if (IsNewStylingPipelineEnabled(ptr)) {
-    SyncInlineStyleSourceForNewPipeline(ptr, modified_style_sheet);
-    Element* flush_root = GetFlushRootForStyleMutation(ptr, root);
-    FlushFiberStyleMutation(flush_root);
-    return;
-  }
-  ElementInspector::Flush(ptr);
+  SetInlineStyleSheet(
+      ptr,
+      StyleTextParser(ptr, text, ElementInspector::GetInlineStyleSheet(ptr)),
+      root);
 }
 
 void ElementHelper::SetInlineStyleSheet(Element* ptr,
@@ -1478,35 +1345,15 @@ void ElementHelper::SetAttributes(Element* ptr, const std::string& name,
 
   // Step 1: Update inspector_attribute (both pipelines need this).
   if (name == "class") {
-    std::vector<std::string> class_order;
-    std::string class_name;
-    std::string temp = ".";
-    for (const char& c : text) {
-      if (c != ' ') {
-        class_name += c;
-      } else {
-        class_name = temp + class_name;
-        class_order.push_back(class_name);
-        class_name.clear();
-      }
+    std::vector<std::string> classes;
+    for (auto part : base::SplitToStringViews(text, kClassSeparators)) {
+      classes.emplace_back("." + std::string(part));
     }
-    if (!class_name.empty()) {
-      class_name = temp + class_name;
-      class_order.push_back(class_name);
-      class_name.clear();
-    }
-    ElementInspector::SetClassOrder(ptr, class_order);
+    ElementInspector::SetClassOrder(ptr, classes);
   } else if (name == "id") {
     ElementInspector::SetSelectorId(ptr, "#" + text);
   } else {
-    auto attr_map = ElementInspector::AttrMap(ptr);
-    auto attr_order = ElementInspector::AttrOrder(ptr);
-    if (attr_map.find(name) == attr_map.end()) {
-      attr_order.push_back(name);
-    }
-    attr_map[name] = text;
-    ElementInspector::SetAttrOrder(ptr, attr_order);
-    ElementInspector::SetAttrMap(ptr, attr_map);
+    ElementInspector::UpdateAttr(ptr, name, text);
   }
 
   // Step 2: Sync to engine and flush.
@@ -1536,20 +1383,9 @@ void ElementHelper::RemoveAttributes(Element* ptr, const std::string& name) {
     ElementInspector::SetClassOrder(ptr, std::vector<std::string>());
   } else if (name == "id") {
     ElementInspector::SetSelectorId(ptr, "");
-  } else {
-    auto attr_map = ElementInspector::AttrMap(ptr);
-    auto attr_order = ElementInspector::AttrOrder(ptr);
-    if (attr_map.find(name) != attr_map.end()) {
-      for (auto iter = attr_order.begin(); iter != attr_order.end(); ++iter) {
-        if (*iter == name) {
-          attr_order.erase(iter);
-          break;
-        }
-      }
-      attr_map.erase(name);
-    }
-    ElementInspector::SetAttrOrder(ptr, attr_order);
-    ElementInspector::SetAttrMap(ptr, attr_map);
+  } else if (ElementInspector::AttrMap(ptr).erase(name)) {
+    auto& order = ElementInspector::AttrOrder(ptr);
+    order.erase(std::remove(order.begin(), order.end(), name), order.end());
   }
 
   // Step 2: Sync to engine and flush.
@@ -1579,101 +1415,46 @@ void ElementHelper::SetOuterHTML(Element* manager, int indexId,
 std::vector<Json::Value> ElementHelper::SetAttributesAsText(Element* ptr,
                                                             std::string name,
                                                             std::string text) {
-  std::vector<Json::Value> msg_v;
-  Json::Value msg;
-  std::string temp;
-  size_t i;
-  for (i = 0; i < text.size(); ++i) {
-    if (text[i] != '=') {
-      temp += text[i];
-    } else {
-      break;
-    }
-  }
-  if (i + 1 < text.size() && text[i + 1] == '"') {
-    text = text.substr(i + 2, text.size() - i - 3);
-  } else if (i + 1 < text.size()) {
-    text = text.substr(i + 1, text.size() - 1);
+  std::vector<Json::Value> events;
+  if (!ptr || !ptr->inspector_attribute()) return events;
+  const size_t equals = text.find('=');
+  const std::string new_name = StripSpace(text.substr(0, equals));
+  if (new_name.empty() && equals != std::string::npos) return events;
+  std::string value =
+      equals == std::string::npos ? "" : text.substr(equals + 1);
+  if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+    value = value.substr(1, value.size() - 2);
   }
 
-  if (temp != name) {
+  const int node_id = ElementInspector::NodeId(ptr);
+  if (!name.empty() && new_name != name) {
     RemoveAttributes(ptr, name);
-    msg["method"] = "DOM.attributeRemoved";
-    msg["params"] = Json::ValueType::objectValue;
-    msg["params"]["nodeId"] = ElementInspector::NodeId(ptr);
-    msg["params"]["name"] = name;
-    msg_v.push_back(msg);
+    auto& removed = events.emplace_back();
+    removed["method"] = "DOM.attributeRemoved";
+    removed["params"]["nodeId"] = node_id;
+    removed["params"]["name"] = name;
   }
-  SetAttributes(ptr, temp, text);
-  msg["method"] = "DOM.attributeModified";
-  msg["params"] = Json::Value(Json::ValueType::objectValue);
-  msg["params"]["name"] = temp;
-  msg["params"]["nodeId"] = ElementInspector::NodeId(ptr);
-  if (ptr != nullptr) {
-    msg["params"]["value"] =
-        ElementHelper::GetAttributesAsTextOfNode(ptr, name);
+  if (!new_name.empty()) {
+    SetAttributes(ptr, new_name, value);
+    auto& modified = events.emplace_back();
+    modified["method"] = "DOM.attributeModified";
+    modified["params"]["nodeId"] = node_id;
+    modified["params"]["name"] = new_name;
+    modified["params"]["value"] = GetAttributesAsTextOfNode(ptr, new_name);
   }
-  msg_v.push_back(msg);
-  if (name == "style") {
-    msg["method"] = "CSS.styleSheetChanged";
-    msg["params"] = Json::Value(Json::ValueType::objectValue);
-    msg["params"]["styleSheetId"] =
+  if (name == "style" || new_name == "style") {
+    auto& changed = events.emplace_back();
+    changed["method"] = "CSS.styleSheetChanged";
+    changed["params"]["styleSheetId"] =
         ElementInspector::GetInlineStyleSheet(ptr).style_sheet_id_;
-    msg_v.push_back(msg);
   }
-  return msg_v;
+  return events;
 }
 
 std::string ElementHelper::GetElementContent(Element* ptr, int num) {
-  std::string res = "";
-  CHECK_NULL_AND_LOG_RETURN_VALUE(ptr, "ptr is null", res);
-  std::string temp;
-  for (int i = 0; i < num; i++) {
-    temp += "\t";
-  }
-
-  res += temp;
-  res += "<" + ElementInspector::LocalName(ptr);
-  if (!ElementInspector::ClassOrder(ptr).empty()) {
-    res += " class=\"";
-    int tmp = 0;
-    for (std::string cls : ElementInspector::ClassOrder(ptr)) {
-      if (tmp != 0) {
-        res += " ";
-      }
-      res += cls.substr(cls.find(".") + 1);
-      tmp++;
-    }
-    res += "\"";
-  }
-  if (!ElementInspector::SelectorId(ptr).empty()) {
-    res += " id=\"" + ElementInspector::SelectorId(ptr) + "\"";
-  }
-  if (!ElementInspector::GetInlineStyleSheet(ptr).property_order_.empty()) {
-    res += " style=\"" + ElementInspector::GetInlineStyleSheet(ptr).css_text_ +
-           "\"";
-  }
-  std::unordered_map<std::string, std::string> attr_map =
-      ElementInspector::AttrMap(ptr);
-  if (!ElementInspector::AttrOrder(ptr).empty()) {
-    for (std::string attr : ElementInspector::AttrOrder(ptr)) {
-      auto it = attr_map.find(attr);
-      if (it != attr_map.end()) {
-        std::string value = it->second;
-        res += " " + attr + "=\"" + value + "\"";
-      }
-    }
-  }
-  res += ">\n";
-  if (!ptr->GetChildren().empty()) {
-    for (Element* child : ptr->GetChildren()) {
-      res += GetElementContent(child, num + 1);
-    }
-  }
-  res += temp;
-  res += "</" + ElementInspector::LocalName(ptr) + ">\n";
-
-  return res;
+  std::string result;
+  AppendElementContent(result, ptr, num);
+  return result;
 }
 
 std::string ElementHelper::GetStyleNodeText(Element* ptr) {
@@ -1685,29 +1466,14 @@ Json::Value ElementHelper::GetStyleSheetHeader(Element* ptr) {
   CHECK_NULL_AND_LOG_RETURN_VALUE(ptr, "ptr is null", header);
   Element* style_root = ElementInspector::StyleRoot(ptr);
   CHECK_NULL_AND_LOG_RETURN_VALUE(style_root, "style root is null", header);
-  std::unordered_multimap<std::string, InspectorStyleSheet>& map =
-      ElementInspector::GetStyleSheetMap(style_root);
-  std::string style_sheet_id =
-      std::to_string(ElementInspector::NodeId(style_root));
-  header["styleSheetId"] = style_sheet_id;
-  header["sourceURL"] = kLynxLocalUrl;
-  header["origin"] = "regular";
-  header["title"] = "";
-  header["ownerNode"] = ElementInspector::NodeId(style_root);
-  header["disabled"] = false;
-  header["isInline"] = true;
-  header["isMutable"] = true;
-  header["startLine"] = 0;
-  header["startColumn"] = 0;
-  header["endLine"] = static_cast<int>(map.size() + 2);
-  header["endColumn"] = 0;
+  const auto& map = ElementInspector::GetStyleSheetMap(style_root);
   int length = 0;
   for (const auto& item : map) {
     length +=
         item.second.style_name_.length() + item.second.css_text_.length() + 4;
   }
-  header["length"] = length;
-  return header;
+  return StyleSheetHeader(ElementInspector::NodeId(style_root), true,
+                          static_cast<int>(map.size() + 2), length);
 }
 
 InspectorStyleSheet ElementHelper::GetInlineStyleTexts(Element* ptr) {
@@ -1715,157 +1481,69 @@ InspectorStyleSheet ElementHelper::GetInlineStyleTexts(Element* ptr) {
 }
 
 Json::Value ElementHelper::CreateStyleSheet(Element* ptr) {
-  Json::Value header(Json::ValueType::objectValue);
-  header["styleSheetId"] = std::to_string(ElementInspector::NodeId(ptr));
-  header["origin"] = "inspector";
-  header["sourceURL"] = "";
-  header["title"] = "";
-  header["ownerNode"] = ElementInspector::NodeId(ptr);
-  header["disabled"] = false;
-  header["isInline"] = false;
-  header["startLine"] = 0;
-  header["startColumn"] = 0;
-  header["endLine"] = 0;
-  header["endColumn"] = 0;
-  header["length"] = 0;
-  return header;
+  return StyleSheetHeader(ElementInspector::NodeId(ptr), false, 0, 0);
 }
 
-// FIXME(zhengyuwei):this function is used for cdp CSS.addRule
-// not clear yet
 Json::Value ElementHelper::AddRule(Element* ptr,
                                    const std::string& style_sheet_id,
                                    const std::string& rule_text,
                                    const Range& range) {
-  // parse rule text
-  bool parse_ok = true;
-  std::string temp_text = rule_text;
-  std::vector<std::string> parse_result;
-  std::vector<std::string> strip_result;
-  if (temp_text.length() > 3 &&
-      temp_text.substr(temp_text.length() - 3, 3) == " {}") {
-    temp_text = temp_text.substr(0, temp_text.length() - 3);
-    std::string::size_type next_pos = 0;
-    while (std::string::npos != (next_pos = temp_text.find_first_of(","))) {
-      std::string temp_str = temp_text.substr(0, next_pos);
-      parse_result.push_back(temp_str);
-      if (next_pos + 1 >= temp_text.length()) break;
-      temp_text = temp_text.substr(next_pos + 1);
-    }
-    if (next_pos + 1 >= temp_text.length()) {
-      parse_result.emplace_back();
-    } else {
-      parse_result.push_back(temp_text.substr(next_pos + 1));
-    }
+  constexpr std::string_view kEmptyBlock = " {}";
+  std::string_view remaining(rule_text);
+  if (!ptr || !ptr->inspector_attribute() ||
+      ElementInspector::Type(ptr) != InspectorElementType::DOCUMENT ||
+      !base::EndsWith(remaining, kEmptyBlock)) {
+    return InvalidRuleText();
   }
-  if (parse_result.empty()) {
-    parse_ok = false;
-  } else {
-    for (std::string& str : parse_result) {
-      std::string temp_str = StripSpace(str);
-      if (temp_str.empty()) {
-        parse_ok = false;
-        break;
-      }
-      strip_result.push_back(temp_str);
+  remaining.remove_suffix(kEmptyBlock.size());
+  auto& rules = ElementInspector::GetCssRules(ptr);
+  const int line =
+      rules.empty() ? 0 : rules.back().style_.style_value_range_.end_line_ + 1;
+  Range position{line, line, 0, 0};
+  InspectorCSSRule added{};
+  auto& list = added.selector_list_;
+  Json::Value selectors(Json::arrayValue);
+  for (;;) {
+    const size_t comma = remaining.find(',');
+    std::string name = StripSpace(std::string(remaining.substr(0, comma)));
+    if (name.empty()) return InvalidRuleText();
+    if (!list.text_.empty()) {
+      list.text_ += ", ";
+      position.end_column_ += 2;
     }
+    position =
+        SelectorSourceRange(name, position.end_line_, position.end_column_);
+    list.text_ += name;
+    Json::Value selector(Json::objectValue);
+    selector["text"] = name;
+    selector["range"] = CSSRangeToJson(position);
+    selectors.append(std::move(selector));
+    list.selectors_[name] = position;
+    list.selectors_order_.push_back(std::move(name));
+    if (comma == std::string_view::npos) break;
+    remaining.remove_prefix(comma + 1);
   }
 
-  Json::Value content(Json::ValueType::objectValue);
-  if (parse_ok &&
-      ElementInspector::Type(ptr) == InspectorElementType::DOCUMENT) {
-    Element* document_ptr = ptr;
-    auto& css_rules = ElementInspector::GetCssRules(document_ptr);
-    int cur_line = static_cast<int>(css_rules.size());
-    InspectorCSSRule new_css_rule;
-    new_css_rule.origin_ = "inspector";
-    new_css_rule.style_sheet_id_ = style_sheet_id;
-    InspectorSelectorList& new_select_list = new_css_rule.selector_list_;
-    std::string all_text;
-    int prev_col = 0;
-    Range new_range;
-    for (size_t i = 0; i < strip_result.size() - 1; ++i) {
-      all_text += strip_result[i] + ", ";
-      new_range.start_line_ = cur_line;
-      new_range.end_line_ = cur_line;
-      new_range.start_column_ = prev_col;
-      new_range.end_column_ =
-          prev_col + static_cast<int>(strip_result[i].length());
-      new_select_list.selectors_order_.emplace_back(strip_result[i]);
-      new_select_list.selectors_[strip_result[i]] = new_range;
-      prev_col += static_cast<int>(strip_result[i].length()) + 2;
-    }
-    all_text += strip_result[strip_result.size() - 1];
-    new_range.start_line_ = cur_line;
-    new_range.end_line_ = cur_line;
-    new_range.start_column_ = prev_col;
-    new_range.end_column_ =
-        prev_col +
-        static_cast<int>(strip_result[strip_result.size() - 1].length());
-    new_select_list.selectors_order_.emplace_back(
-        strip_result[strip_result.size() - 1]);
-    new_select_list.selectors_[strip_result[strip_result.size() - 1]] =
-        new_range;
-    new_select_list.text_ = all_text;
+  added.origin_ = "inspector";
+  added.style_sheet_id_ = style_sheet_id;
+  auto& sheet = added.style_;
+  sheet.style_sheet_id_ = style_sheet_id;
+  sheet.style_name_ = list.text_;
+  sheet.style_name_range_ = {line, position.end_line_, 0, position.end_column_};
+  const int body_column = position.end_column_ + 2;  // After the opening " {".
+  sheet.style_value_range_ = {position.end_line_, position.end_line_,
+                              body_column, body_column};
 
-    InspectorStyleSheet& new_style_sheet = new_css_rule.style_;
-    new_style_sheet.style_sheet_id_ = style_sheet_id;
-    new_range.start_line_ = cur_line;
-    new_range.end_line_ = cur_line;
-    new_range.start_column_ = 0;
-    new_range.end_column_ = prev_col;
-    new_style_sheet.style_name_ = all_text;
-    new_style_sheet.style_name_range_ = new_range;
-    prev_col +=
-        static_cast<int>(strip_result[strip_result.size() - 1].length()) + 2;
-    new_range.start_line_ = cur_line;
-    new_range.end_line_ = cur_line;
-    new_range.start_column_ = prev_col;
-    new_range.end_column_ = prev_col;
-    new_style_sheet.css_text_ = "";
-    new_style_sheet.style_value_range_ = new_range;
-
-    Json::Value rule(Json::ValueType::objectValue);
-    rule["media"] = Json::ValueType::arrayValue;
-    rule["origin"] = new_css_rule.origin_;
-    rule["styleSheetId"] = new_css_rule.style_sheet_id_;
-    rule["selectorList"] = Json::Value(Json::ValueType::objectValue);
-    const InspectorSelectorList& selector_list = new_css_rule.selector_list_;
-    rule["selectorList"]["text"] = selector_list.text_;
-    rule["selectorList"]["selectors"] =
-        Json::Value(Json::ValueType::arrayValue);
-    for (const std::string& name : selector_list.selectors_order_) {
-      Json::Value text(Json::ValueType::objectValue);
-      text["text"] = name;
-      text["range"]["startLine"] =
-          selector_list.selectors_.at(name).start_line_;
-      text["range"]["endLine"] = selector_list.selectors_.at(name).end_line_;
-      text["range"]["startColumn"] =
-          selector_list.selectors_.at(name).start_column_;
-      text["range"]["endColumn"] =
-          selector_list.selectors_.at(name).end_column_;
-      rule["selectorList"]["selectors"].append(text);
-    }
-    Json::Value style(Json::ValueType::objectValue);
-    const InspectorStyleSheet& style_sheet = new_css_rule.style_;
-    style["styleSheetId"] = style_sheet.style_sheet_id_;
-    style["cssProperties"] = Json::Value(Json::ValueType::arrayValue);
-    style["shorthandEntries"] = Json::Value(Json::ValueType::arrayValue);
-    style["cssText"] = "";
-    style["range"] = Json::ValueType::objectValue;
-    style["range"]["startLine"] = style_sheet.style_value_range_.start_line_;
-    style["range"]["endLine"] = style_sheet.style_value_range_.end_line_;
-    style["range"]["startColumn"] =
-        style_sheet.style_value_range_.start_column_;
-    style["range"]["endColumn"] = style_sheet.style_value_range_.end_column_;
-    rule["style"] = style;
-    content["rule"] = rule;
-    // add style sheet to node
-    css_rules.emplace_back(new_css_rule);
-  } else {
-    content["error"] = "Invalid CSS rule text";
-  }
-  return content;
+  Json::Value result(Json::objectValue);
+  auto& rule = result["rule"];
+  rule["media"] = Json::arrayValue;
+  rule["origin"] = added.origin_;
+  rule["styleSheetId"] = style_sheet_id;
+  rule["selectorList"]["text"] = list.text_;
+  rule["selectorList"]["selectors"] = std::move(selectors);
+  rule["style"] = BuildCSSStyle(sheet, CSSStyleFormat::kMatchedOrInline);
+  rules.push_back(std::move(added));
+  return result;
 }
 
 int ElementHelper::QuerySelector(Element* ptr, const std::string& selector) {

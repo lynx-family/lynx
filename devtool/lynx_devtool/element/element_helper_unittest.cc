@@ -2340,6 +2340,18 @@ TEST_F(ElementHelperTest, CreateStyleSheetTest) {
   header["endColumn"] = 0;
   header["length"] = 0;
   EXPECT_EQ(res, header);
+  ElementInspector::SetStyleRoot(std::make_tuple(element.get(), element.get()));
+  InspectorStyleSheet sheet{};
+  sheet.style_name_ = ".a";
+  sheet.css_text_ = "color:red;";
+  ElementInspector::GetStyleSheetMap(element.get()).emplace(".a", sheet);
+  header["sourceURL"] = kLynxLocalUrl;
+  header["origin"] = "regular";
+  header["isInline"] = true;
+  header["isMutable"] = true;
+  header["endLine"] = 3;
+  header["length"] = 16;
+  EXPECT_EQ(ElementHelper::GetStyleSheetHeader(element.get()), header);
 }
 
 TEST_F(ElementHelperTest, SetAttributesAsTextTest) {
@@ -2361,6 +2373,83 @@ TEST_F(ElementHelperTest, SetAttributesAsTextTest) {
       EXPECT_EQ(it["params"]["styleSheetId"], "10");
     }
   }
+}
+
+TEST_F(ElementHelperTest, AnimationShorthandValidatesTheNamedComponents) {
+  auto view = manager->CreateFiberElement("view");
+  auto* element = view.get();
+  ElementInspector::InitForInspector(std::make_tuple(element));
+  ElementInspector::SetStyleRoot(std::make_tuple(element, element));
+  element->inspector_attribute()->animation_map_["spin"] = {};
+  EXPECT_TRUE(IsAnimationValueLegal(element, "spin  250ms linear"));
+  EXPECT_FALSE(IsAnimationValueLegal(element, "missing 250ms linear"));
+  EXPECT_FALSE(IsAnimationValueLegal(element, "spin linear"));
+}
+
+TEST_F(ElementHelperTest, AddRuleTracksEachSelectorOccurrence) {
+  auto doc = manager->CreateFiberElement("doc");
+  ElementInspector::InitForInspector(std::make_tuple(doc.get()));
+  const auto id = std::to_string(ElementInspector::NodeId(doc.get()));
+  auto result = ElementHelper::AddRule(doc.get(), id,
+                                       u8".\U0001F642, .\U0001F642 {}", {});
+  const auto& selectors = result["rule"]["selectorList"]["selectors"];
+  ASSERT_EQ(selectors.size(), 2u);
+  EXPECT_EQ(selectors[0]["range"]["startColumn"].asInt(), 0);
+  EXPECT_EQ(selectors[0]["range"]["endColumn"].asInt(), 3);
+  EXPECT_EQ(selectors[1]["range"]["startColumn"].asInt(), 5);
+  EXPECT_EQ(selectors[1]["range"]["endColumn"].asInt(), 8);
+  EXPECT_EQ(result["rule"]["style"]["range"]["startColumn"].asInt(), 10);
+
+  EXPECT_TRUE(
+      ElementHelper::AddRule(doc.get(), id, ".x, {}", {}).isMember("error"));
+  ASSERT_EQ(ElementInspector::GetCssRules(doc.get()).size(), 1u);
+  EXPECT_EQ(ElementHelper::GetStyleSheetText(doc.get(), id)["text"].asString(),
+            u8".\U0001F642, .\U0001F642 {}\n");
+  result = ElementHelper::AddRule(doc.get(), id, ".x\r\n .y {}", {});
+  const auto& multiline =
+      result["rule"]["selectorList"]["selectors"][0]["range"];
+  EXPECT_EQ(multiline["startLine"].asInt(), 1);
+  EXPECT_EQ(multiline["endLine"].asInt(), 2);
+  EXPECT_EQ(multiline["endColumn"].asInt(), 3);
+  result = ElementHelper::AddRule(doc.get(), id, ".z {}", {});
+  EXPECT_EQ(result["rule"]["style"]["range"]["startLine"].asInt(), 3);
+}
+
+TEST_F(ElementHelperTest, AttributeRenameReportsNewValueAndClassOrder) {
+  auto view = manager->CreateFiberElement("view");
+  auto* element = view.get();
+  ElementInspector::InitForInspector(std::make_tuple(element));
+  ElementHelper::SetAttributes(element, "data-old", "old");
+  const auto events = ElementHelper::SetAttributesAsText(
+      element, "data-old", "class=\"  a\tb a  \"");
+  ASSERT_EQ(events.size(), 2u);
+  EXPECT_EQ(events[0]["method"].asString(), "DOM.attributeRemoved");
+  EXPECT_EQ(events[0]["params"]["name"].asString(), "data-old");
+  EXPECT_EQ(events[1]["method"].asString(), "DOM.attributeModified");
+  EXPECT_EQ(events[1]["params"]["name"].asString(), "class");
+  EXPECT_EQ(events[1]["params"]["value"].asString(), "a b a");
+  EXPECT_EQ(ElementHelper::GetElementContent(element, 0),
+            "<view class=\"a b a\">\n</view>\n");
+  auto style = ElementHelper::SetAttributesAsText(element, "class",
+                                                  "style=\"color:red;\"");
+  ASSERT_EQ(style.size(), 3u);
+  EXPECT_EQ(style.back()["method"].asString(), "CSS.styleSheetChanged");
+}
+
+TEST_F(ElementHelperTest, EmptyAttributeEditRemovesOnlyTheNamedAttribute) {
+  auto view = manager->CreateFiberElement("view");
+  auto* element = view.get();
+  ElementInspector::InitForInspector(std::make_tuple(element));
+  auto added = ElementHelper::SetAttributesAsText(element, "", "title=first");
+  ASSERT_EQ(added.size(), 1u);
+  EXPECT_EQ(added[0]["method"].asString(), "DOM.attributeModified");
+  ElementHelper::SetAttributes(element, "title", "5 < 8 & \"ok\"");
+  EXPECT_EQ(ElementHelper::GetElementContent(element, 0),
+            "<view title=\"5 &lt; 8 &amp; &quot;ok&quot;\">\n</view>\n");
+  auto removed = ElementHelper::SetAttributesAsText(element, "title", "");
+  ASSERT_EQ(removed.size(), 1u);
+  EXPECT_EQ(removed[0]["method"].asString(), "DOM.attributeRemoved");
+  EXPECT_TRUE(ElementHelper::GetAttributesImpl(element).empty());
 }
 
 TEST_F(ElementHelperTest, GetInheritedCSSRulesOfNodeTest) {
