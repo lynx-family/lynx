@@ -4921,6 +4921,10 @@ void Element::SetFontSize(const tasm::CSSValue &value,
         GetRecordedRootFontSize(), element_manager()->GetCSSParserConfigs());
   } else {
     result = GetParentFontSize();
+    if (is_greedy_parallel_flush() && !EnableLayoutInElementMode() &&
+        *result == current_font_size) {
+      return;
+    }
   }
 
   if (result.has_value()) {
