@@ -1,6 +1,6 @@
 # Page Memory Reporting Design
 
-This document describes `schema_version=13` of `lynxsdk_performance_entry_memory_v2`.
+This document describes `schema_version=14` of `lynxsdk_performance_entry_memory_v2`.
 Page observations aggregate cached values without querying producers on demand.
 Their schedule does not depend on app foreground state or page visibility.
 The primary metric is an equal-weight mean of planned observations, published
@@ -28,19 +28,20 @@ separate schedules and reporting rules.
 The page event combines fixed observation points with one summary per instance:
 
 ```text
-window = [first-load-completion anchor, min(exit, anchor + 20s)]
+early observations = up to six template-phase points + up to nine completion-phase points
 M = sum of observed page-memory values at due planned points
     / number of observed planned points
 page memory score in MiB = PCT95(M) / 1048576
 ```
 
 Each instance contributes one M, with no weighting by lifetime, event count, or
-number of observations. A page ending at 1.5s uses only the 0s and 1s
-observations. If both are 300MiB, it contributes 300MiB: do not scale by
+number of observations. A page exiting before completion at 1.5s uses its
+template-phase 0s and 1s observations. If both are 300MiB, it contributes 300MiB: do not scale by
 1.5/20, fill the remaining window with zeros, or estimate memory at exit.
-A page lasting less than 1 second can contribute its valid anchor observation;
-its target duration identifies that short-page cohort. The complete nine-point
-cohort provides a full-window comparison using the same metric.
+Early summaries require more than 1000ms between Shell creation and logical exit.
+An eligible page can still contribute a single anchor observation when less
+than a second elapses between template end and exit. Stratify by completion
+state and active window duration when comparing pages.
 
 Name the main leaderboard **“P95 of early planned page-memory means.”** It is
 a low-cost screening metric based on available caches, not a real-time curve,
@@ -49,70 +50,39 @@ process PSS. Cache freshness and measurement error require separate validation.
 
 ## 2. Anchor and fixed schedule
 
-### 2.1 First-load completion
+### 2.1 Two report-thread anchors
 
-When [PerformanceController::OnPerformanceEvent](../../performance_controller.cc)
-first handles a completion entry with `entryType=pipeline` and `name=loadBundle`,
-it calls `MemoryMonitor::OnFirstLoadComplete()`.
-
-```text
-anchor = monotonic time when the report thread first handles that entry
-```
-
-This is the observation schedule's origin, not the actual paint completion time.
-The anchor remains local. A late cache observation must not be backdated to an
-earlier rendering timestamp.
-
-The entry and name must exist and have the expected types. Duplicate completion
-notifications are ignored. Actual FMP, later update pipelines, image completion,
-and GC do not restart the schedule or add another 0s point. The hook is invoked
-when the entry is handled, independently of whether the pipeline event is
-ultimately sampled for delivery.
-
-Reload does not create a new window, renew summary eligibility, or invalidate
-the existing observations.
-
-Global residency uses **page creation + 10 minutes**, independently of this
-first-load anchor. Pages that never finish loading can still participate in
-global residency.
+The first `loadBundleEnd` starts the template phase immediately. Normal loads and
+reused engines deliver the same timing key. On the first completed
+`pipeline/loadBundle` entry, the monitor cancels remaining template-phase
+deadlines and starts the completion phase at 0s. Both anchors use report-thread
+monotonic receipt time. Reload, visibility changes and duplicate notifications
+never start another phase. The global residency deadline still uses creation + 10min.
 
 ### 2.2 Planned points and event budget
 
-Offsets from the anchor:
+| Phase | Plan in seconds from this phase's anchor | Summary contribution |
+| --- | --- | --- |
+| Before completion | 0, 1, 2, 3, 5, 8 | All due points; retain them while waiting for completion or exit |
+| After completion | 0, 1, 2, 3, 5, 8, 12, 16, 20, 40, 60, 120, 300, 600, 1800 | First nine points; publish at the 20s boundary or on earlier logical exit |
 
-```text
-early: 0, 1, 2, 3, 5, 8, 12, 16, 20 seconds
-late:  40, 60, 120, 300, 600, 1800 seconds
-```
+A single one-shot timer runs both phases sequentially. The first 8s deadline
+does not publish a summary. A page exiting without completion publishes its
+saved template observations on normal teardown even if it waited minutes.
 
-| Event or summary | Limit per instance |
-| --- | --- |
-| `scheduled` | 15 events in processes selected by `page_scheduled_sample_rate`; none otherwise |
-| `early_summary` | At most one at the early-window boundary when scheduled delivery is disabled, or at destruction if still pending |
-| Primary early summary | One, attached to a scheduled event or carried by `early_summary` |
-| Total events | At most 15; a short page emits its observed points plus a pending summary |
+`page_scheduled_sample_rate` (default 0.1, conditional on global process
+selection) controls delivery of up to 6 + 15 scheduled rows. Every globally
+selected instance still observes the points and can publish one joint summary.
+Normally it rides the completion phase's 20s row. Without scheduled delivery,
+or on an earlier exit, it uses a standalone `early_summary` row.
 
-`page_scheduled_sample_rate` defaults to 0.1. Like the UI draw, it selects
-processes once at settings initialization, conditional on global selection;
-the two draws are independent. It gates construction and delivery of scheduled
-rows, not the observation plan or any of the three early accumulators. All
-globally selected processes still deliver one early summary when possible.
-Forced monitoring enables scheduled delivery as well.
+When scheduled delivery is enabled, each observation enters the event queue
+immediately, including observations during the Shell's first 1000ms.
 
-A selected page ending at 1.5s emits 0s, 1s, and `early_summary`: three events,
-with no new observation in the final one. Without scheduled delivery, that page
-emits only `early_summary`. A complete 20s window also emits a standalone
-`early_summary` at the window boundary when scheduled delivery is disabled.
-Once the summary has been published, destruction adds no page event. There is
-no automatic sixteenth exit event.
-After 1800s, scheduled page observations end while caches continue to update;
-the global monitor provides long-term observations.
-
-The deadline is always `anchor + offset`, rather than the preceding callback
-completion plus a delay. `MemoryMonitor` owns a one-shot timer, advances it to
-the next deadline, and stops it on destruction. Reporter-thread confinement and
-timer cancellation prevent callbacks from using a destroyed monitor. A single
-publication flag resolves races between the 20s observation and destruction.
+`phase_offset_ms` selects a fixed point within one phase. On a completion-phase
+row, `scheduled_offset_ms = min(first_load_complete_delay_ms, 8000) + phase_offset_ms`.
+For a completion at 35s, the template 8s and completion 0s rows both have
+`scheduled_offset_ms=8000`; their completion flags and phase offsets distinguish them.
 
 ### 2.3 Delayed and missed points
 
@@ -124,7 +94,7 @@ reported with its planned `scheduled_offset_ms`. Further deadlines that have
 already elapsed are skipped. One current cache value must not be copied into
 several missed historical points.
 
-Summary emission depends only on whether every due planned point was observed:
+For eligible summaries, mean and peak fields require every due planned point:
 
 | Rule | Limit |
 | --- | --- |
@@ -251,7 +221,8 @@ measurement cohort.
 
 ### 4.3 Summary failure denominator
 
-All anchored pages are eligible for the single early summary. Compare received
+Anchored pages with a Shell lifetime above 1000ms are eligible for the single
+early summary. Compare received
 unique summaries with and without `early_sample_mean_memory_bytes` to measure
 planned-point coverage. Missing values remain in the denominator rather than
 being silently retried. Scheduling delay and reload do not invalidate a
@@ -259,72 +230,36 @@ summary.
 
 ## 5. Early planned-sample mean and peak
 
-Let the anchor be t₀ and logical exit be tₑ:
+Let D be the actual delay from template end to first load completion, and T
+the reported `early_window_target_duration_ms`. Durations are in milliseconds.
 
 ```text
-T = clamp(tₑ - t₀, 0, 20000ms)
+without completion: T = clamp(exit - template_end, 0, 8000)
+with completion:    T = min(D, 8000) + clamp(end - completion, 0, 20000)
+mean = sum(all observed early values from both phases) / number of those values
+peak = maximum of the same values
 ```
 
-For a page still alive when the summary is published at 20s, T is 20000ms.
-T determines which planned points are due. It is neither the mean's denominator
-nor a new exit observation. Without an anchor there is no summary. An instance
-whose anchor and exit share a millisecond can contribute if a valid 0s
-observation was actually made.
+### 5.1 Required observations
 
-Only the 0/1/2/3/5/8/12/16/20s points enter this accumulator:
+The three accumulators (page total, BTS and MTS) each track up to 15 distinct
+early observations. An immediate completion can produce two 0ms readings.
+At an exact transition deadline, keep a template point already observed;
+otherwise completion cancels that point. Points due strictly before the
+transition remain required. At exit, all points due through logical exit
+are required. Missing or invalid due observations suppress the affected
+mean and peak while preserving the summary marker. No exit measurement or
+backfill is performed. Late points from 40s onward never enter early statistics.
 
-```text
-required = early planned points whose offset <= T
-count = number of observed planned points
-M = sum(sample_bytes) / count
-coverage = count / required.size()
-peak = max(sample_bytes)
-```
+### 5.2 Complete-window comparison
 
-Emit M and peak only when all required observations exist. Do not fill missing
-points with zero, shrink the required set, interpolate, extrapolate, or integrate
-between points. The uneven schedule still gives each point equal weight in M.
-One required point gives coverage=1 for that short window, not coverage of the
-entire page lifetime.
-
-Three independent accumulators keep the total, page-attributed BTS, and MTS
-sum, count, attempted/accepted masks, and peak. These are bounded online
-statistics over at most nine early points. The presence of each mean/peak pair
-carries that accumulator's complete-observation gate.
-`kEarlyMemorySampleCount` defines the early prefix of `kPageMemoryOffsetsMs`;
-`kEarlyMemoryWindowMs` is its final offset. Accumulation, required masks, and
-publication all use this shared count.
-
-### 5.1 Dynamic requirements
-
-A page ending at 8.5s requires 0s, 1s, 2s, 3s, 5s, and 8s, without an exit
-endpoint or future observations. A failed 5s observation remains required.
-
-A summary with mean/peak requires:
-
-1. All due planned points observed, with no duplicates.
-2. At least one valid observation.
-3. Attempted and accepted point sets exactly matching the required set.
-
-Repeated calls do not replace failed samples. Q1.1/Q1.2 use the total-memory
-mean/peak; Q1.3/Q1.4 use the page-attributed BTS mean/peak; Q1.5/Q1.6 use the
-MTS heap mean/peak.
-
-### 5.2 Complete nine-point comparison
-
-```text
-has_early_usage_summary = 1
-early_sample_mean_memory_bytes EXISTS
-early_window_target_duration_ms = 20000
-
-early_sample_mean_memory_bytes = [m(0s) + ... + m(20s)] / 9
-early_sample_mean_bts_attributed_bytes = [bts(0s) + ... + bts(20s)] / 9
-early_sample_mean_mts_heap_bytes = [mts(0s) + ... + mts(20s)] / 9
-```
-
-All nine points must have been observed; the internal required mask is `0x1ff`.
-Select this cohort from the primary summary itself. A short window cannot
-provide this comparison but may still have a short-window summary.
+For a full completion window across both summary carriers select
+`has_first_load_complete=1`, a present mean/peak, and
+`T = min(D, 8000) + 20000`. A simple fixed-filter cohort is D >= 8000 and
+T = 28000. It contains only pages whose entire template window elapsed.
+Select `has_early_usage_summary=1 AND has_first_load_complete=0` for pages
+that exited without completing; their initial scheduled rows alone cannot
+establish their eventual completion state.
 
 ### 5.3 Early peak query (Q1.2)
 
@@ -332,11 +267,11 @@ Select `has_early_usage_summary=1` and a present
 `early_sample_peak_memory_bytes`. Group by `page_key` and calculate
 `PCT95(early_sample_peak_memory_bytes)`; P50/P90/P99 use the same field.
 Each instance contributes one maximum of its observed early points, including
-valid zero. For complete-window comparisons, also require T=20000ms.
+valid zero. For complete-window comparisons, apply the joint duration criterion above.
 
 Keep target-duration and UI/runtime cohorts fixed. The denser initial schedule
 improves the opportunity to observe loading spikes, but caches can miss
-transients between points or before the first-load-completion anchor. Later
+transients between points or before the template-end anchor. Later
 scheduled values and teardown values do not enter the early peak.
 
 ### 5.4 Early BTS queries (Q1.3/Q1.4)
@@ -367,13 +302,13 @@ observations rather than a continuous MTS measurement.
 
 ### 6.1 Delivering saved observations
 
-At the anchor, `MemoryMonitor` saves identity metadata. Planned observations
-accumulate statistics. Destruction emits `report_kind=early_summary` only if
-the summary is still pending:
+At each phase's 0s observation, `MemoryMonitor` saves identity metadata.
+Planned observations accumulate statistics. Destruction emits
+`report_kind=early_summary` only if the summary is still pending:
 
 ```text
 cancel the page timer
-if there is no anchor or the summary was published: emit nothing
+if there is no anchor, the summary was published, or Shell lifetime <= 1000ms: skip the summary
 use saved identity, planned-sample statistics and end time
 capture the completed event by value and enqueue it with OnEvent
 release monitor state
@@ -381,9 +316,9 @@ Shell's controller-destruction task explicitly calls Flush(instance_id)
 ```
 
 The same saved-summary path runs at the early-window boundary for processes
-without scheduled delivery. It uses the normal 20s target and consumes the
-same once-per-instance budget, even when missed observations invalidate the
-statistics.
+without scheduled delivery. Its target duration includes the template prefix
+and the 20s completion window. It consumes the same once-per-instance budget,
+even when missed observations invalidate the statistics.
 
 This path does not call `RefreshMemoryUsage` or read records, `last_usage_`,
 slots, VMs, or `GlobalMemoryMonitor`. Runtime teardown and GC cannot change saved
@@ -400,11 +335,14 @@ were due. Direct destruction without that time uses the destruction timestamp;
 the fallback may include additional due points and omit the mean when those
 points were not observed.
 
-The saved engine types stay fixed at the anchor. The page key initially uses
-the [URL fallback](../../memory_page_key.cc) if the host `page_id` is empty or
-`unknown`. The first-load observation, subsequent page observations and global
-samples share at most three host lookups per instance, at least 3 seconds
-apart. An earlier observation reuses the cached key without using an attempt.
+The template-end observation saves the initial engine identity. First load
+completion refreshes it, including any BTS binding established in between.
+Pages that exit before completion retain the engine identity saved at template end.
+The page key initially uses the [URL fallback](../../memory_page_key.cc) if
+the host `page_id` is empty or `unknown`. The first-load observation,
+subsequent page observations and global samples share at most three host
+lookups per instance, at least 3 seconds apart. An earlier observation reuses
+the cached key without using an attempt.
 Exit may use a remaining attempt after the same interval. The first valid
 ID updates the live key and any unpublished end summary; the last `page_key`
 written to the event supplies the value in the reported dictionary.
@@ -415,7 +353,8 @@ after instance cleanup, and same-key instances are still measured separately.
 
 | Scenario | Summary carrier | Result |
 | --- | --- | --- |
-| Page ends before 20s | `early_summary` | Summarize saved planned points |
+| Shell lifetime ≤1000ms | None | Only scheduled rows are eligible for delivery |
+| Eligible page exits before completion or within 20s after completion | `early_summary` | Summarize saved planned points |
 | Page reaches its normal 20s observation with scheduled delivery | 20s `scheduled` | No additional summary at destruction |
 | Page reaches the window boundary without scheduled delivery | `early_summary` | No scheduled rows or additional summary at destruction |
 | 20s observation races with exit | Reporter-thread publication state | Publish once, without a new exit observation |
@@ -437,7 +376,7 @@ Q1.1 cached-memory mean query:
 
 ```text
 event = lynxsdk_performance_entry_memory_v2
-schema_version = 13
+schema_version = 14
 has_early_usage_summary = 1
 early_sample_mean_memory_bytes EXISTS
 
@@ -483,7 +422,7 @@ Stratify target duration:
 | Under 5s | 0 <= T < 5000ms |
 | 5–10s | 5000 <= T < 10000ms |
 | 10–20s | 10000 <= T < 20000ms |
-| Full window | T = 20000ms |
+| 20–28s | 20000 <= T <= 28000ms; use the completion-window criterion in section 5 |
 
 Visit-duration mix affects this metric. Good long-window coverage does not prove
 short-page coverage.
@@ -492,9 +431,10 @@ short-page coverage.
 
 ```text
 event = lynxsdk_performance_entry_memory_v2
-schema_version = 13
+schema_version = 14
 report_kind = scheduled
-scheduled_offset_ms = 5000
+has_first_load_complete = 1
+phase_offset_ms = 5000
 
 group by page_key
 AVG / PCT95 / PCT99(current_page_memory_bytes)
@@ -517,8 +457,8 @@ be added or forced into one score.
 
 ## 9. Flat event properties
 
-See the [page-property table](./memory_monitor_property_registration.md#page-event-lynxsdk_performance_entry_memory_v2--24-fixed-properties-plus-ui-categories)
-for the 24 fixed properties and dynamic UI category properties.
+See the [page-property table](./memory_monitor_property_registration.md#page-event-lynxsdk_performance_entry_memory_v2)
+for the fixed properties and dynamic UI category properties.
 
 Common identity and carrier properties:
 
@@ -531,11 +471,14 @@ bts_group_id
 bts_runtime_type
 bts_shared
 report_kind
+has_first_load_complete
+first_load_complete_delay_ms (after completion only)
 ```
 
 `MemoryMonitor` reads `bts_group_id` directly from `InstanceState::group_id`;
 it is not a generic event parameter. Scheduled rows use the current value,
-while saved early summaries retain the first-load value through teardown.
+while standalone early summaries retain the value from first load completion,
+or from template end if the page exits before completion.
 
 Use platform event metadata for calendar dates and deduplication, not a direct
 conversion from monotonic time.
@@ -544,6 +487,7 @@ Scheduled observations:
 
 ```text
 scheduled_offset_ms
+phase_offset_ms
 current_page_memory_bytes
 current_element_count
 current_element_bytes
@@ -625,8 +569,8 @@ The complete-window comparison reuses these properties.
 
 ## 10. Ownership and delivery
 
-`MemoryMonitor` owns bounded state: anchor, next point, timer, source caches,
-three accumulators, one publication flag, and saved identity.
+`MemoryMonitor` owns bounded state: Shell creation time, phase anchor, next point,
+timer, source caches, three accumulators, one publication flag, and saved identity.
 Publishing the summary releases its saved identity.
 
 Producers measure on their owning threads. Category-record combination,
@@ -655,20 +599,22 @@ after a forced process termination.
 
 ## 11. Numerical examples
 
-Assume all due planned observations are available:
+Assume template end coincides with Shell creation and all due points are available.
+The first four rows describe pages without completion; the final row has immediate completion:
 
 | Planned seconds / exit second | Observations in MiB | Count | Mean in MiB |
 | --- | --- | ---: | ---: |
 | 0, 1 / 1.5 | 300, 300 | 2 | 300 |
 | 0, 1 / 1.5 | 100, 200 | 2 | 150 |
-| 0 / 0.5 | 300 | 1 | 300 |
+| 0 / 0.5 | 300 | 1 | No early summary |
 | 0, 1, 2, 3, 5, 8 / 8.5 | 100, 200, 300, 400, 500, 600 | 6 | 350 |
-| 0, 1, 2, 3, 5, 8, 12, 16, 20 / later | All 100 | 9 | 100 |
+| 0; then 0, 1, 2, 3, 5, 8, 12, 16, 20 / later | All 100 | 10 | 100 |
 
 The second row contributes 150MiB even if actual exit-time usage is 300MiB or GC
 has reduced it to zero. Changes after the last planned point are unobserved.
 
-For `80,620,80,80,80,80,80,80,80`, the complete-window mean is 140MiB and the
+With a template reading of 80 followed by completion readings
+`80,620,80,80,80,80,80,80,80`, the combined mean is 134MiB and the
 sampled peak is 620MiB. Neither guarantees capture of the true instantaneous peak.
 
 ## 12. Validation scope

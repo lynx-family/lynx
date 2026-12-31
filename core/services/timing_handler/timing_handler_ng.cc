@@ -127,6 +127,9 @@ void TimingHandlerNg::ProcessPipelineTiming(
     is_background_runtime_ready_ = true;
     check_flush = true;
   } else if (timing_key == kLoadBundleEnd || timing_key == kReloadBundleEnd) {
+    if (timing_key == kLoadBundleEnd && sender_) {
+      sender_->OnLoadBundleEnd();
+    }
     is_main_thread_runtime_ready_ = true;
     check_flush = true;
   }

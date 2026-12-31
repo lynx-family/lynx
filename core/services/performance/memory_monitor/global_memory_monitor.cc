@@ -399,6 +399,7 @@ void GlobalMemoryMonitor::OnInstanceDestroyed(int32_t id, int64_t at_ms) {
       vm->idle_since_ms = at_ms;
     }
     state.memory_monitor = nullptr;
+    state.shell_destroyed.reset();
     state.destroyed = true;
     state.exited_at_ms = at_ms;
     // Preserve creator attribution before untracked exited pages are erased.

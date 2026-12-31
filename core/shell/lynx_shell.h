@@ -474,7 +474,9 @@ class LynxShell {
 
   void ConsumeModuleFactory(runtime::js::LynxModuleManager* module_manager);
 
-  std::atomic_bool is_destroyed_{false};
+  // Page memory callbacks can outlive the Shell on the report thread.
+  const std::shared_ptr<std::atomic_bool> is_destroyed_ =
+      std::make_shared<std::atomic_bool>(false);
 
   std::shared_ptr<LynxActor<NativeFacade>>
       facade_actor_;  // on platform UI runner

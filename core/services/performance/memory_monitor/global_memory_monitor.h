@@ -6,6 +6,7 @@
 #define CORE_SERVICES_PERFORMANCE_MEMORY_MONITOR_GLOBAL_MEMORY_MONITOR_H_
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <random>
@@ -62,6 +63,7 @@ struct InstanceState {
   // On-demand queries also work without monitoring. Never keep a page alive.
   std::weak_ptr<shell::LynxActor<shell::LynxEngine>> engine_actor;
   std::weak_ptr<shell::LynxActor<shell::BTSRuntime>> runtime_actor;
+  std::shared_ptr<const std::atomic_bool> shell_destroyed;
 
   // The first lookup pins the URL fallback. A late host ID can replace it once.
   std::string page_key;

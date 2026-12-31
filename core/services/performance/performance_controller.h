@@ -55,6 +55,8 @@ class PerformanceController : public PerformanceEventSender {
 
   static fml::RefPtr<fml::TaskRunner> GetTaskRunner();
 
+  void OnLoadBundleEnd() override { memory_monitor_.OnLoadBundleEnd(); }
+
   void SetPlatformImpl(
       std::unique_ptr<PerformanceControllerPlatformImpl> platform_impl);
 

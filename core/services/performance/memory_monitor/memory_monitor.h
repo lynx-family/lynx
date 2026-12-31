@@ -36,7 +36,7 @@ inline constexpr char kUIMemoryRefreshNotification[] = "lynx_ui_memory_refresh";
 // Caches page memory by source and emits scheduled observations plus one
 // early summary. GlobalMemoryMonitor owns process snapshots and residency.
 //
-// Monitoring questions and query contract, schema_version=13:
+// Monitoring questions and query contract (page schema 14, global schema 13):
 // - lynxsdk_performance_entry_memory_v2: Q1/Q2 page observations.
 // - lynxsdk_memory_page_residency: Q3.1/Q3.3 fixed 10min lifecycle cohorts.
 // - lynxsdk_memory_page: Q3.2/Q4 periodic active-page samples.
@@ -50,7 +50,7 @@ inline constexpr char kUIMemoryRefreshNotification[] = "lynx_ui_memory_refresh";
 // Event production owns fixed trigger and data-availability gates. Queries
 // should not reconstruct those gates from quality flags.
 //
-// Q1 Which page keys use the most memory per instance in the first 20s?
+// Q1 Which page keys use the most memory across the two early phases?
 //    Select has_early_usage_summary=1 and require the queried field to exist.
 //    Q1.1: P95 of early_sample_mean_memory_bytes, one mean per instance.
 //    Q1.2: P95 of early_sample_peak_memory_bytes, one sampled peak per
@@ -64,9 +64,9 @@ inline constexpr char kUIMemoryRefreshNotification[] = "lynx_ui_memory_refresh";
 //    attribution, not the whole shared heap. Peaks cover only planned cache
 //    observations, not continuous memory measurements.
 // Q2 What is memory at 5s after load? Count/AVG/PCT of
-//    current_page_memory_bytes at one scheduled_offset_ms. The value is the sum
-//    of all available page records; filter unsupported MTS/BTS runtime types
-//    as needed.
+//    current_page_memory_bytes at one phase_offset_ms and completion state. The
+//    value is the sum of all available page records; filter unsupported MTS/BTS
+//    runtime types as needed.
 // Q3 Which page keys survive 10min after creation, conditional on the process
 //    completing that window? Exact alive/evaluated counts, including pages
 //    that exit early; incomplete windows contribute neither count.
@@ -257,9 +257,9 @@ class MemoryMonitor {
   }
   static void ReportHighMemoryEvent(const lepus::Value& event);
 
-  // First completed loadBundle starts the fixed plan and attempts 0s now.
-  // Later completions and reload do not restart it.
+  // Start the six-point plan, then switch once to the full completion plan.
   // Pages without this anchor still participate in global residency.
+  void OnLoadBundleEnd();
   void OnFirstLoadComplete();
   void UpdateSummaryPageKey(const std::string& page_key);
   // Bound the due scheduled points and stop platform refreshes at logical exit.
@@ -315,8 +315,12 @@ class MemoryMonitor {
                                           const char* vm_type = nullptr);
   PageMemoryUsage RefreshMemoryUsage();
   void ScheduleGraphicsRefresh(fml::TimeDelta delay);
+  void StartSampling(int64_t now_ms);
+  InstanceState* GetSamplingState(int64_t now_ms);
   void ScheduleNext();
-  void ReportScheduled(size_t index, int64_t now_ms);
+  void AddLoadCompletionProps(report::MoveOnlyEvent& event) const;
+  bool ReportScheduled(size_t index, int64_t now_ms);
+  void ReportScheduled(size_t index, int64_t now_ms, InstanceState& state);
   // Publish a pending summary from saved observations at destruction or when
   // scheduled event delivery is disabled.
   // A summary already attached to a scheduled event consumes this budget,
@@ -347,8 +351,12 @@ class MemoryMonitor {
   PageMemoryUsage last_usage_;
   std::unique_ptr<fml::OneshotTimer> graphics_refresh_timer_;
   std::unique_ptr<fml::OneshotTimer> sample_timer_;
-  // First completed loadBundle receipt on report thread, not paintEnd.
+  // Shell creation time for summary eligibility after registry cleanup.
+  int64_t created_at_ms_{0};
+  // Report-thread start of the current phase. A negative delay means the
+  // initial load pipeline has not completed.
   int64_t anchor_at_ms_{-1};
+  int64_t first_load_complete_delay_ms_{-1};
   // Logical shell teardown timestamp; excludes reporter queue waiting time.
   int64_t exit_at_ms_{-1};
   size_t next_sample_{0};
@@ -358,8 +366,7 @@ class MemoryMonitor {
   // Engine and schema metadata are frozen at the anchor. The pending event
   // itself receives any later page_key correction before publication.
   report::MoveOnlyEvent summary_identity_;
-  // Independent bounded state for kEarlyMemorySampleCount points, no exit
-  // point.
+  // One bit per planned early observation across both phases.
   EarlyMemorySamples early_;
   EarlyMemorySamples early_bts_;
   EarlyMemorySamples early_mts_;
