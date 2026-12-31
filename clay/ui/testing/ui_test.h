@@ -66,6 +66,7 @@ class UITest : public ::testing::Test {
   std::function<void(int, bool)> focus_event_callback_;
   std::function<void(int, clay::Value::Map)> layout_change_callback_;
   std::function<BaseView*(int)> find_view_by_id_callback_;
+  std::function<ShadowNode*(int)> find_shadow_node_by_id_callback_;
 #if defined(OS_WIN) || defined(OS_MAC) || defined(OS_LINUX)
   std::function<void(const std::string&, int)> mouse_event_callback_;
   std::function<void(const std::string&, int, int, ClayPointerDeviceKind, bool,
