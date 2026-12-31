@@ -354,9 +354,6 @@ void Animation::InitializeSampleTiming(fml::TimePoint frame_time) {
 }
 
 bool Animation::Tick(fml::TimePoint& time) {
-  if (!keyframe_effect_) {
-    return true;
-  }
   RebaseEffectTiming(time);
   InitializeSampleTiming(time);
   auto tick_result =
@@ -394,7 +391,7 @@ void Animation::BindDelegate(AnimationDelegate* target) {
 }
 
 void Animation::RequestNextFrame() {
-  if (platform_execution_) {
+  if (!keyframe_effect_) {
     return;
   }
   TRACE_EVENT(LYNX_TRACE_CATEGORY, ANIMATION_REQUEST_NEXT_FRAME);
@@ -405,7 +402,7 @@ void Animation::RequestNextFrame() {
 }
 
 void Animation::DoFrame(fml::TimePoint& frame_time) {
-  if (platform_execution_) {
+  if (!keyframe_effect_) {
     return;
   }
   TRACE_EVENT(LYNX_TRACE_CATEGORY, ANIMATION_DOFRAME,
@@ -421,9 +418,7 @@ void Animation::DoFrame(fml::TimePoint& frame_time) {
       if (state_ != State::kPause) {
         Stop();
       }
-      if (keyframe_effect_) {
-        keyframe_effect_->ClearEffectIfOutOfEffect(frame_time);
-      }
+      keyframe_effect_->ClearEffectIfOutOfEffect(frame_time);
       ClearTransitionPreviousEndValue();
     }
 
@@ -464,8 +459,7 @@ KeyframeEffect::KeyframeSampleResult Animation::SampleAt(
     fml::TimePoint& frame_time, bool events_only) {
   KeyframeEffect::KeyframeSampleResult result;
   // Invalid time and missing effect produce no sampled style changes.
-  if (frame_time == fml::TimePoint::Min() || !keyframe_effect_ ||
-      platform_execution_) {
+  if (frame_time == fml::TimePoint::Min() || !keyframe_effect_) {
     return result;
   }
   auto sample_time = ResolveStyleSampleTime(frame_time);
@@ -627,17 +621,6 @@ void Animation::UpdatePlaybackState() {
   state_ = paused ? State::kPause : State::kPlay;
 }
 
-void Animation::SetPlatformExecution(bool platform) {
-  EnsurePlaybackState();
-  if (platform_execution_ != platform) {
-    executor_ = playback_->ChangeExecutor();
-    platform_execution_ = platform;
-    if (platform) {
-      keyframe_effect_.reset();
-    }
-  }
-}
-
 void Animation::ReplaceEffectFrom(Animation& replacement) {
   EnsurePlaybackState();
   // Native start notifications can precede the active interval. For forward
@@ -656,11 +639,15 @@ void Animation::ReplaceEffectFrom(Animation& replacement) {
   } else {
     pending_run_state_ = gfx::KeyframeModel::RUNNING;
   }
+  // Only platform animations have no local effect. Revoke the native
+  // executor once, before Core starts sampling the replacement.
+  if (!keyframe_effect_) {
+    executor_ = playback_->ChangeExecutor();
+  }
   SetKeyframeEffect(std::move(replacement.keyframe_effect_));
   raw_style_set_.swap(replacement.raw_style_set_);
   raw_custom_property_set_.swap(replacement.raw_custom_property_set_);
   UpdateAnimationData(replacement.animation_data_);
-  SetPlatformExecution(false);
   UpdatePlaybackState();
   ClearSampleHistory();
   NotifyInspectorUpdated();

@@ -2266,7 +2266,8 @@ class CSSAnimationRoutingTest : public CSSAnimationPreparationTest {
 TEST_F(CSSAnimationRoutingTest, KeepsUnsupportedKeyframesOnCore) {
   UpdateOpacityKeyframes(target.get(), data[0].name, 0, 1);
   auto routes = [&] {
-    animator->SyncAnimationDataForNewPipeline(data, true);
+    animator = InitTestKeyframeManager(target.get());
+    animator->SyncAnimationDataForNewPipeline(data);
     return !animator->platform_animations_.empty();
   };
   data[0].duration = 0;
@@ -2350,7 +2351,7 @@ TEST_F(AndroidAnimationRoutingTest, RechecksTransformContext) {
   incoming.SetValue(kPropertyIDOffsetPath, value);
   EXPECT_FALSE(sync());
   incoming.ResetValue(kPropertyIDOffsetPath);
-  EXPECT_TRUE(sync());
+  EXPECT_FALSE(sync());
 
   manager->enable_new_styling_pipeline_ = false;
   target->computed_css_style()->animation_data() = data;
@@ -2365,7 +2366,7 @@ TEST_F(AndroidAnimationRoutingTest, RechecksTransformContext) {
   target->ResolveStyleValue(kPropertyIDOffsetPath, value);
   EXPECT_FALSE(legacy());
   target->ResetCSSValue(kPropertyIDOffsetPath);
-  EXPECT_TRUE(legacy());
+  EXPECT_FALSE(legacy());
 }
 
 class UIKitAnimationTest : public CSSAnimationRoutingTest {
@@ -2724,54 +2725,36 @@ TEST_F(CSSAnimationRoutingTest, LateIterationListenerReturnsPlaybackToCore) {
   }
 }
 
-TEST_F(CSSAnimationRoutingTest, PausedAnimationSurvivesBackendRoundTrip) {
-  for (bool legacy : {false, true}) {
-    SCOPED_TRACE(legacy);
-    animator = InitTestKeyframeManager(target.get());
-    data[0].play_state = starlight::AnimationPlayStateType::kPaused;
-    auto sync = [&](bool rebuild) {
-      animator->SetAnimationDataAndPlayInternal(data, rebuild, legacy, !legacy);
-    };
-    UpdateOpacityKeyframeTiming(target.get(), data[0].name, nullptr);
-    data[0].timing_func.timing_func = starlight::TimingFunctionType::kSteps;
-    data[0].timing_func.x1 = 3;
-    data[0].timing_func.steps_type = starlight::StepsType::kEnd;
-    const auto steps = data[0].timing_func;
-    sync(false);
-    auto logical = animator->animations_map().at(data[0].name);
-    const auto held_time = fml::TimeDelta::FromMilliseconds(1000);
-    logical->SeekTo(held_time, fml::TimePoint::Now());
-    logical->SendStartEvent(fml::TimeDelta::Zero());
-    auto sample_time = fml::TimePoint::Now();
-    const auto expected = logical->SampleAt(sample_time).styles;
-    ASSERT_FALSE(expected.empty());
+TEST_F(CSSAnimationRoutingTest, PausedFallbackStaysOnCoreAfterTimingChange) {
+  data[0].play_state = starlight::AnimationPlayStateType::kPaused;
+  UpdateOpacityKeyframeTiming(target.get(), data[0].name, nullptr);
+  animator->SyncAnimationDataForNewPipeline(data);
+  ASSERT_EQ(animator->platform_animations_.size(), 1u);
+  const auto logical = animator->platform_animations_.front()->animation;
+  const auto executor = logical->executor();
+  const auto held = fml::TimeDelta::FromSeconds(1);
+  logical->playback()->SetCurrentTime(held, TimePointFromMs(1000));
+  logical->playback()->ClaimEvent(
+      executor, gfx::AnimationPlaybackState::EventState::kStarted);
 
-    data[0].timing_func = starlight::TimingFunctionData();
-    sync(false);
-    ASSERT_EQ(animator->platform_animations_.size(), 1u);
-    EXPECT_EQ(animator->platform_animations_.front()->animation, logical);
-    EXPECT_EQ(logical->keyframe_effect(), nullptr);
-    const auto executor = logical->executor();
-    auto playback = logical->playback();
-    sync(true);
-    EXPECT_EQ(logical->executor(), executor);
-    EXPECT_EQ(logical->GetCurrentTime(), held_time);
+  UpdateOpacityKeyframeTiming(target.get(), data[0].name, "steps(3,end)");
+  animator->SyncAnimationDataForNewPipeline(data, true);
+  EXPECT_FALSE(logical->playback()->IsCurrentExecutor(executor));
+  EXPECT_EQ(target->platform_animation_commands_->back().type,
+            gfx::PlatformAnimationCommandType::kDetach);
 
-    data[0].timing_func = steps;
-    sync(false);
-    EXPECT_EQ(animator->animations_map().at(data[0].name), logical);
-    EXPECT_EQ(logical->GetState(), animation::Animation::State::kPause);
-    EXPECT_EQ(logical->GetCurrentTime(), held_time);
-    EXPECT_FALSE(playback->IsCurrentExecutor(executor));
-    EXPECT_EQ(target->platform_animation_commands_->back().type,
-              gfx::PlatformAnimationCommandType::kDetach);
-    EXPECT_EQ(
-        logical->SampleAt(animation::Animation::GetAnimationDummyStartTime())
-            .styles,
-        expected);
-    sample_time = TimePointFromMs(100000);
-    EXPECT_EQ(logical->SampleAt(sample_time).styles, expected);
-  }
+  UpdateOpacityKeyframeTiming(target.get(), data[0].name, "linear");
+  animator->SyncAnimationDataForNewPipeline(data, true);
+  EXPECT_EQ(animator->animations_map().at(data[0].name), logical);
+  EXPECT_EQ(logical->GetCurrentTime(), held);
+  auto frame = TimePointFromMs(5000);
+  auto sample = logical->SampleAt(frame);
+  EXPECT_FLOAT_EQ(sample.styles.at(kPropertyIDOpacity).AsNumber(), 0.25f);
+  EXPECT_FALSE(sample.should_send_start_event);
+
+  target->SetJSEventHandler("animationcancel", "bindEvent", "onCancel");
+  logical->SendCancelEvent(held);
+  EXPECT_STREQ(tasm_mediator->GetAnimationEventType(), "animationcancel");
 }
 
 TEST_F(CSSAnimationRoutingTest, RunningFallbackPreservesTimeAcrossDelay) {
@@ -2783,22 +2766,35 @@ TEST_F(CSSAnimationRoutingTest, RunningFallbackPreservesTimeAcrossDelay) {
     UpdateOpacityKeyframeTiming(target.get(), data[0].name, nullptr);
     animator->SyncAnimationDataForNewPipeline(data);
     auto logical = animator->platform_animations_.front()->animation;
-    logical->playback()->SetCurrentTime(fml::TimeDelta::FromMilliseconds(2500));
-    logical->playback()->ClaimEvent(
-        logical->executor(), gfx::AnimationPlaybackState::EventState::kStarted);
+    const auto elapsed = fml::TimeDelta::FromMilliseconds(2500);
+    const auto reference = TimePointFromMs(1000);
+    const auto& playback = logical->playback();
+    auto hold = [&] {
+      playback->SetPaused(true, reference);
+      playback->SetCurrentTime(elapsed, reference);
+    };
+    hold();
+    playback->ClaimEvent(logical->executor(),
+                         gfx::AnimationPlaybackState::EventState::kStarted);
     UpdateOpacityKeyframeTiming(target.get(), data[0].name, "steps(3,end)");
     animator->SyncAnimationDataForNewPipeline(data, true);
+    EXPECT_EQ(logical->current_time_at_pause_, elapsed);
+    // Effect replacement resumes playback. Freeze it at the captured position.
+    hold();
     auto time = TimePointFromMs(100000);
     auto sample = logical->SampleAt(time);
     ASSERT_TRUE(sample.styles.count(kPropertyIDOpacity));
-    EXPECT_GE(time - logical->start_time(),
-              fml::TimeDelta::FromMilliseconds(2500));
+    EXPECT_EQ(time - logical->start_time(), elapsed);
     EXPECT_FALSE(sample.should_send_start_event);
     EXPECT_FALSE(sample.should_send_end_event);
     EXPECT_EQ(sample.iteration_events_due, 0);
     if (delay) {
       EXPECT_DOUBLE_EQ(sample.styles.at(kPropertyIDOpacity).GetNumber(), 0);
     }
+    target->SetJSEventHandler("animationend", "bindEvent", "onEnd");
+    tasm_mediator->ClearAnimationEvent();
+    logical->SendEndEvent(elapsed);
+    EXPECT_STREQ(tasm_mediator->GetAnimationEventType(), "animationend");
   }
 }
 
@@ -3103,12 +3099,26 @@ TEST_F(CSSAnimationRoutingTest, PlatformHandoffsPreserveAnimationListOrder) {
   EXPECT_FLOAT_EQ(sample.property_overrides.at(kPropertyIDOpacity).GetNumber(),
                   0.8f);
 
+  // The retained opacity effect also blocks a new fade.
+  data[0].name = base::String("new_fade");
+  UpdateOpacityKeyframes(target.get(), data[0].name, 0, 1);
+  animator->SyncAnimationDataForNewPipeline(data);
+  EXPECT_EQ(animator->animations_map().count(data[0].name), 1u);
+  EXPECT_EQ(animator->platform_animations_.size(), 1u);
+
   // Overlap propagates through a mixed effect to the transform-only effect.
   UpdateKeyframes(data[1].name, "transform", "none", "translateX(100px)", true);
   animator->SyncAnimationDataForNewPipeline(data, true);
   EXPECT_EQ(animator->animations_map().size(), 3u);
   EXPECT_TRUE(animator->platform_animations_.empty());
-  data.erase(data.begin());  // Remove the layout effect.
+  data.erase(data.begin());
+  animator->SyncAnimationDataForNewPipeline(data);
+  EXPECT_EQ(animator->animations_map().size(), 2u);
+  EXPECT_TRUE(animator->platform_animations_.empty());
+
+  // Removing and re-adding the same names creates new animations.
+  base::Vector<starlight::AnimationData> empty;
+  animator->SyncAnimationDataForNewPipeline(empty);
   animator->SyncAnimationDataForNewPipeline(data);
   EXPECT_TRUE(animator->animations_map().empty());
   EXPECT_EQ(animator->platform_animations_.size(), 2u);

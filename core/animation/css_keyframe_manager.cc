@@ -595,8 +595,14 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
                          gfx::AnimationBackendType::kAndroid;
     }
   }
-  auto underlying_values_changed = [&](const PlatformAnimationState& state) {
-    for (const auto& entry : state.underlying_endpoint_values) {
+  auto platform_inputs_changed = [&](const PlatformAnimationPtr& state) {
+    // An incoming path can invalidate a platform transform. Removing it
+    // cannot promote an existing Core animation.
+    if (blocked_by_path && !state->use_uikit &&
+        state->animation->GetRawStyleSet().count(tasm::kPropertyIDTransform)) {
+      return true;
+    }
+    for (const auto& entry : state->underlying_endpoint_values) {
       if (entry.second !=
           ResolveUnderlyingValue(entry.first, new_base_resolved_styles)) {
         return true;
@@ -604,20 +610,14 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
     }
     return false;
   };
-  // Reconsider both handoff directions even when the animation declaration
-  // is unchanged and Core currently owns all transform tracks.
-  if (blocked_by_path == transform_blocked_by_path_ &&
-      anim_data.size() == animation_data_.size() &&
+  if (anim_data.size() == animation_data_.size() &&
       std::equal(anim_data.begin(), anim_data.end(), animation_data_.begin()) &&
       !force_rebuild && invalidated_keyframes_.empty() &&
       (!kHasPlatformAnimationBackend ||
        std::none_of(platform_animations_.begin(), platform_animations_.end(),
-                    [&](const auto& entry) {
-                      return entry && underlying_values_changed(*entry);
-                    }))) {
+                    platform_inputs_changed))) {
     return;
   }
-  transform_blocked_by_path_ = blocked_by_path;
   animation_data_ = anim_data;
 
   struct PreparedSlot {
@@ -649,6 +649,11 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
         continue;
       }
       data.duration = std::max(data.duration, 0L);
+      // A retained Core effect still participates in overlap resolution,
+      // but only a new animation can opt into automatic platform execution.
+      const bool keep_on_core =
+          animations_map_.count(data.name) &&
+          !element_->ImperativeAnimationUsesUIKit(data.name);
       // Core tracks one effect per name. Keep repeated names on that path
       // so a second occurrence cannot orphan an iOS animation ID.
       const bool has_duplicate_name =
@@ -658,7 +663,7 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
                       });
       result = std::make_unique<PreparedAnimation>(
           *this, data, new_base_custom_properties, new_base_resolved_styles,
-          !has_duplicate_name);
+          !keep_on_core && !has_duplicate_name);
       if (!result->backend.CanRun()) {
         core_properties.Or(result->property_ids);
       }
@@ -715,10 +720,8 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
         auto& platform = *result.platform_animation;
         if (previous && previous != platform.animation) {
           previous->GetRawStyleSet().swap(platform.animation->GetRawStyleSet());
-          previous->ClearRawCustomProperties();
           platform.animation = previous;
         }
-        platform.animation->SetPlatformExecution(true);
         platform.animation->UpdateAnimationData(data);
         next_platform_animations.push_back(
             std::move(result.platform_animation));
@@ -784,12 +787,12 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
         force_rebuild || invalidated_keyframes_.count(data.name);
     const bool can_route =
         !prepared.empty() && prepared[index].value->backend.CanRun();
-    if (platform || keyframes_changed || can_route) {
+    if (platform || keyframes_changed || use_uikit) {
       auto* existing_platform = platform ? platform->get() : nullptr;
       const bool reuse =
           existing_platform && can_route && !keyframes_changed &&
           previous->get_animation_data().EqualsIgnoringPlayState(data) &&
-          !underlying_values_changed(*existing_platform);
+          !platform_inputs_changed(*platform);
       auto rebuilt = reuse ? AnimationBuildResult{nullptr, std::move(*platform)}
                            : build_animation(index, previous->GetOrigin());
       if (existing_platform && rebuilt.platform_animation) {

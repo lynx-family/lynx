@@ -127,9 +127,6 @@ class Animation : public std::enable_shared_from_this<Animation> {
   // Replace only the effect; the animation's identity, clock and events
   // survive.
   void ReplaceEffectFrom(Animation& replacement);
-  // Transfer executor ownership while preserving the current playback clock.
-  // Apply playback changes separately after updating the animation data.
-  void SetPlatformExecution(bool platform);
   const fml::RefPtr<gfx::AnimationPlaybackState>& playback() const {
     return playback_;
   }
@@ -249,15 +246,10 @@ class Animation : public std::enable_shared_from_this<Animation> {
   // animationstart/animationiteration/animationend events for skipped time.
   bool suppress_next_sample_events_{false};
   bool inspector_started_notified_{false};
-  // Null until SetPlatformExecution(), ReplaceEffectFrom(), or
-  // UpdatePlaybackState() calls EnsurePlaybackState(). Shares time and event
-  // state across effect replacement and backend switches, including fallback
-  // to C++ New Animator. Check platform_execution_ for the current backend.
+  // Shared across platform fallback and Core effect replacement.
   fml::RefPtr<gfx::AnimationPlaybackState> playback_;
-  // Token obtained from playback_ when execution switches between New Animator
-  // and the platform; carried by commands and used to reject stale events.
+  // Fallback invalidates the platform's token to reject late callbacks.
   uint64_t executor_{0};
-  bool platform_execution_{false};
   // The previous effect's run state, kept until the replacement is rebased to
   // its first real frame. A dummy sample must not consume this pending state.
   std::optional<gfx::KeyframeModel::RunState> pending_run_state_;

@@ -334,7 +334,6 @@ class CSSKeyframeManager : public AnimationDelegate {
       ParsedPropertyMap& properties, std::shared_ptr<Animation> logical);
   std::shared_ptr<base::VSyncMonitor> vsync_monitor_{nullptr};
   PlatformAnimations platform_animations_;
-  bool transform_blocked_by_path_{false};
   gfx::AnimationId next_platform_animation_id_{1};
 };
 
