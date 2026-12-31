@@ -827,8 +827,8 @@ void CSSTransitionManager::UpdateTransitionsForNewPipeline(
       }
       continue;
     }
-    if (platform && platform->pending_snapshot &&
-        platform->pending_snapshot->capture_timeline() &&
+    const bool falling_back = platform && platform->pending_snapshot;
+    if (falling_back && platform->pending_snapshot->capture_timeline() &&
         !platform->pending_snapshot->keep_platform_effect()) {
       RemovePlatformTransition(*platform, true);
     }
@@ -849,7 +849,7 @@ void CSSTransitionManager::UpdateTransitionsForNewPipeline(
 
     // Existing native keyframes may take effect after a delay.
     const bool allow_platform =
-        platform && !has_transform_context &&
+        platform && !falling_back && !has_transform_context &&
         !keyframe_overrides.contains(css_id) &&
         (!keyframes || !keyframes->PlatformKeyframeCanAffectProperty(css_id));
     UpdateTransitionAnimator(css_id, property_type, data->second,
@@ -1201,12 +1201,13 @@ bool CSSTransitionManager::UpdateTransitionAnimator(
   const auto previous_end = previous_end_values_.find(css_id);
   const bool same_target = previous_end != previous_end_values_.end() &&
                            end_value == previous_end->second;
+  const bool falling_back = platform && platform->pending_snapshot;
   if (play_handles_initial_frame && platform && platform->state) {
     if (same_target) {
       return false;
     }
     const auto& snapshot = platform->pending_snapshot;
-    if (snapshot &&
+    if (falling_back &&
         (platform->hold_release_queued ||
          (snapshot->capture_timeline() && !snapshot->keep_platform_effect()))) {
       if (!platform->last_keyframe_value.IsEmpty()) {
@@ -1223,9 +1224,11 @@ bool CSSTransitionManager::UpdateTransitionAnimator(
     return false;
   }
 
+  // Retargeting stays on Core until the transition ends.
   const bool can_route =
-      platform && !manager->IsFragmentLayerRenderModeOn() &&
-      data.duration > 0 && data.delay > -data.duration &&
+      platform && !falling_back && !HasActiveTransition(css_id) &&
+      !manager->IsFragmentLayerRenderModeOn() && data.duration > 0 &&
+      data.delay > -data.duration &&
       (play_handles_initial_frame ? element()->CanRouteLegacyTransition(css_id)
                                   : allow_platform_in_new_styling);
 
@@ -1266,7 +1269,7 @@ bool CSSTransitionManager::UpdateTransitionAnimator(
   if constexpr (kHasPlatformAnimationBackend) {
     if (build_result.platform_animation) {
       auto& next = *build_result.platform_animation;
-      next.animation->SetPlatformExecution(true);
+      next.animation->EnsurePlaybackState();
       auto command_type = gfx::PlatformAnimationCommandType::kHandoff;
       if (has_platform) {
         next.RetainIdentityFrom(*platform->state);

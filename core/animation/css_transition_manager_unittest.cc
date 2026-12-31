@@ -1069,6 +1069,8 @@ TEST_F(CSSTransitionManagerTest, LegacyStylingSupersedesPendingPresentation) {
   StyleMap unrelated{{kPropertyIDWidth, CSSValue(50, CSSValuePattern::PX)}};
   transition.ApplyPendingPlatformFallbackStyles(unrelated, true);
   EXPECT_FALSE(unrelated.contains(kPropertyIDOpacity));
+  data.timing_funcs.front() = starlight::TimingFunctionData();
+  transition.setTransitionData(data);
   EXPECT_TRUE(transition.ConsumeCSSProperty(kPropertyIDOpacity, opacity(0.5f)));
   snapshot->PublishOpacity(0.3f);
   auto frame = fml::TimePoint::FromTicks(1000000000);
@@ -1076,6 +1078,8 @@ TEST_F(CSSTransitionManagerTest, LegacyStylingSupersedesPendingPresentation) {
   element->FlushAnimatedStyle();
   EXPECT_FALSE(transition.HasRoutedTransition(kPropertyIDOpacity));
   EXPECT_FLOAT_EQ(element->computed_css_style()->GetOpacity(), 0.4f);
+  EXPECT_TRUE(transition.ConsumeCSSProperty(kPropertyIDOpacity, opacity(0.7f)));
+  EXPECT_TRUE(transition.HasActiveTransition(kPropertyIDOpacity));
 }
 
 TEST_F(CSSTransitionManagerTest,
@@ -1236,9 +1240,12 @@ TEST_F(CSSTransitionManagerTest,
                     .property_overrides.empty());
     EXPECT_EQ(commands.size(), 5u);
 
+    // Even a supported target must not bypass a pending fallback.
+    sync(fallback_target, fallback_target, first_target);
+    ASSERT_EQ(commands.size(), 5u);
     // A newer target can reuse the pending snapshot. Its timing wins.
     const auto newest_target = make_fallback_style(0.6f);
-    sync(fallback_target, fallback_target, newest_target);
+    sync(first_target, first_target, newest_target);
     ASSERT_EQ(commands.size(), 5u);
 
     // A Core keyframe can cover the property before the retarget snapshot
@@ -1273,6 +1280,32 @@ TEST_F(CSSTransitionManagerTest,
     EXPECT_EQ(test_manager->previous_end_values_.at(tasm::kPropertyIDOpacity),
               tasm::CSSValue(0.6f, CSSValuePattern::NUMBER));
   }
+}
+
+TEST_F(CSSTransitionManagerTest, RetargetStaysOnCoreUntilTransitionEnds) {
+  auto element = InitRoutedElement();
+  animation::CSSTransitionManager transition(element.get());
+  const auto start = MakeTransformTransitionStyle("translateX(0px)");
+  const auto target = MakeTransformTransitionStyle("translateX(100px)");
+  const auto displayed = MakeTransformTransitionStyle("translateX(30px)");
+  UpdateTransition(transition, start, target);
+  transition.UpdatePlatformTransitionKeyframeOverrides(
+      displayed.GetResolvedValues());
+  ASSERT_EQ(element->platform_animation_commands_->back().type,
+            Command::kDetach);
+
+  transition.UpdateTransitionsForNewPipeline(target, displayed, start, {}, {});
+  ASSERT_TRUE(transition.HasActiveTransition(kPropertyIDTransform));
+  UpdateTransition(transition, start, target);
+  EXPECT_TRUE(transition.HasActiveTransition(kPropertyIDTransform));
+
+  auto frame = fml::TimePoint::FromTicks(1000000000);
+  transition.CollectTransitionUpdatesForNewPipeline(frame);
+  frame = frame + fml::TimeDelta::FromSeconds(3);
+  transition.CollectTransitionUpdatesForNewPipeline(frame);
+  EXPECT_FALSE(transition.HasActiveTransition(kPropertyIDTransform));
+  UpdateTransition(transition, target, start);
+  EXPECT_TRUE(transition.HasRoutedTransition(kPropertyIDTransform));
 }
 
 TEST_F(CSSTransitionManagerTest,
