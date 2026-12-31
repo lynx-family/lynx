@@ -18,6 +18,24 @@ TEST_F(ResponsePromiseTest, TestResponsePromiseAddCallback) {
   response_promise.SetValue(42);
 }
 
+TEST_F(ResponsePromiseTest, CallbacksCanReenterResolvedPromise) {
+  ResponsePromise<int32_t> promise;
+  int calls = 0;
+  promise.AddCallback([&](int32_t value) {
+    EXPECT_EQ(value, 42);
+    ++calls;
+    // Reenter from SetValue, then from the inline AddCallback path.
+    promise.AddCallback([&](int32_t nested_value) {
+      EXPECT_EQ(nested_value, 42);
+      EXPECT_EQ(promise.Wait(0), 42);
+      ++calls;
+    });
+    EXPECT_EQ(calls, 2);
+  });
+  promise.SetValue(42);
+  EXPECT_EQ(calls, 2);
+}
+
 TEST_F(ResponsePromiseTest, TestResponsePromiseWait) {
   ResponsePromise<int32_t> response_promise;
   // set value after 500ms;

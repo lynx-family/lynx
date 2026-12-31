@@ -7,6 +7,7 @@
 
 #include "core/shell/runtime/bts/bts_runtime_mediator.h"
 
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -16,6 +17,7 @@
 #include "base/include/fml/task_runner.h"
 #include "core/renderer/js_bundle_holder_impl.h"
 #include "core/renderer/template_entry_holder.h"
+#include "core/renderer/utils/lynx_env.h"
 #include "core/resource/external_resource/external_resource_loader.h"
 #include "core/resource/lazy_bundle/lazy_bundle_loader.h"
 #include "core/runtime/common/bindings/resource/response_promise.h"
@@ -90,6 +92,63 @@ class DeferredBundleResourceLoader : public pub::LynxResourceLoader {
  private:
   base::MoveOnlyClosure<void, pub::LynxResourceResponse&> callback_;
 };
+
+TEST(BTSRuntimeMediatorTest, ResponseCallbackRespectsSettingsAndThread) {
+  class ResponseTaskRunner : public fml::TaskRunner {
+   public:
+    ResponseTaskRunner() : fml::TaskRunner(nullptr) {}
+    bool RunsTasksOnCurrentThread() override {
+      return std::this_thread::get_id() == owner_;
+    }
+    void PostTask(base::closure task) override { pending_ = std::move(task); }
+
+    const std::thread::id owner_ = std::this_thread::get_id();
+    base::closure pending_;
+  };
+
+  auto runner = fml::MakeRefCounted<ResponseTaskRunner>();
+  BTSRuntimeMediator mediator(nullptr, nullptr, nullptr, nullptr, runner,
+                              std::make_unique<ExternalResourceLoader>());
+  int calls = 0;
+  {
+    auto& env = tasm::LynxEnv::GetInstance();
+    constexpr auto key = tasm::LynxEnv::Key::ENABLE_SYNC_FETCH_BUNDLE_CALLBACK;
+    EXPECT_EQ(env.GetEnvKeyString(key), "enable_sync_fetch_bundle_callback");
+    std::lock_guard<std::recursive_mutex> lock(env.external_env_mutex_);
+    auto previous = env.external_env_map_.extract(key);
+
+    // A ready response is delivered inline by default.
+    mediator.InvokeResponsePromiseCallback([&] { ++calls; });
+    EXPECT_EQ(calls, 1);
+    EXPECT_FALSE(runner->pending_);
+
+    env.external_env_map_[key] = "false";
+    mediator.InvokeResponsePromiseCallback([&] { ++calls; });
+    EXPECT_EQ(calls, 1);
+    auto pending = std::move(runner->pending_);
+    EXPECT_TRUE(pending);
+    if (pending) {
+      pending();
+    }
+    EXPECT_EQ(calls, 2);
+
+    env.external_env_map_[key] = "true";
+    mediator.InvokeResponsePromiseCallback([&] { ++calls; });
+    EXPECT_EQ(calls, 3);
+    EXPECT_FALSE(runner->pending_);
+
+    env.external_env_map_.erase(key);
+    env.external_env_map_.insert(std::move(previous));
+  }
+
+  std::thread resource_thread(
+      [&] { mediator.InvokeResponsePromiseCallback([&] { ++calls; }); });
+  resource_thread.join();
+  EXPECT_EQ(calls, 3);
+  ASSERT_TRUE(runner->pending_);
+  runner->pending_();
+  EXPECT_EQ(calls, 4);
+}
 
 TEST(BTSRuntimeMediatorTest,
      FetchBundleStandaloneShouldReturnEarlyWhenTemplateBundleExists) {
