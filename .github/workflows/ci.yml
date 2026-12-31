@@ -583,7 +583,11 @@ jobs:
           python3 tools/oliver/lynx-tasm/gn_to_cmake_oliver.py
           pushd oliver/lynx-tasm
           npm install
-          ../../buildtools/cmake/bin/cmake .
+          ../../buildtools/cmake/bin/cmake -G Ninja \
+            -DCMAKE_C_COMPILER="$LYNX_DIR/buildtools/llvm/bin/clang" \
+            -DCMAKE_CXX_COMPILER="$LYNX_DIR/buildtools/llvm/bin/clang++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,-search_paths_first -L$LYNX_DIR/buildtools/llvm/lib" \
+            .
           ../../buildtools/cmake/bin/cmake --build .
           ./lepus_cmd
 
