@@ -112,6 +112,15 @@ void PlatformOverlayWin::GLContextSetDamageRegion(
   overlay_view->SetDamageRegion(RoundOutDamageRect(*region));
 }
 
+SurfaceFrame::FramebufferInfo PlatformOverlayWin::GLContextFramebufferInfo()
+    const {
+  auto info = GPUSurfaceGLDelegate::GLContextFramebufferInfo();
+  auto view = manager_->GetView(view_id_.load());
+  FlutterWindowsView::ConfigureBackBuffer(info,
+                                          view ? view->GetView() : nullptr);
+  return info;
+}
+
 bool PlatformOverlayWin::GLContextPresent(const GLPresentInfo& present_info) {
   auto view = manager_->GetView(view_id_.load());
   auto* overlay_view = view ? view->GetView() : nullptr;
