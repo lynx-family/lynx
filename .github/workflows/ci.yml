@@ -1715,7 +1715,7 @@ jobs:
     runs-on: lynx-darwin-15.6.1-medium
     strategy:
       matrix:
-        arch: [arm64, x86_64]
+        arch: [arm64]
     permissions:
       contents: read
       id-token: write
