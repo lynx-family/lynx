@@ -17,6 +17,7 @@
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/compose_element_handle.h"
 #include "core/renderer/dom/fiber/compose_modifier_applicator.h"
+#include "core/renderer/dom/fiber/compose_view.h"
 #include "core/renderer/dom/fiber/element_utils.h"
 #include "core/renderer/dom/fiber/image_element.h"
 #include "core/renderer/dom/fiber/modifier_element.h"
@@ -24,6 +25,7 @@
 #include "core/renderer/dom/fiber/text_element.h"
 #include "core/renderer/dom/fiber/tree_resolver.h"
 #include "core/renderer/dom/fiber/view_element.h"
+#include "core/renderer/dom/fragment/fragment.h"
 #include "core/renderer/dom/testing/fiber_element_test.h"
 #include "core/renderer/dom/testing/fiber_mock_text_layout.h"
 #include "core/renderer/template_assembler.h"
@@ -345,6 +347,129 @@ class ModifierElementTest : public FiberElementTest {
     return row;
   }
 };
+
+TEST_P(ModifierElementTest, DirectComposeViewCommitsResolvedBox) {
+  PageOptions options;
+  options.SetEmbeddedMode(EmbeddedMode::FRAGMENT_LAYER_RENDER);
+  tasm->SetPageOptions(options);
+  for (bool simple_style : {false, true}) {
+    manager->SetEnableSimpleStyle(simple_style);
+    ComposeView::Box box{120, 60, 8, 4, 6, 2};
+    auto root = ComposeView::Create(manager, box);
+    auto child = ComposeView::Create(manager, {20, 10});
+    ASSERT_TRUE(root && child);
+    ASSERT_TRUE(root->InsertBefore(*child, nullptr));
+    const auto& owner = root->element();
+    auto* layout = owner.slnode();
+    auto* inner = child->element().slnode();
+    ASSERT_NE(layout, nullptr);
+    ASSERT_NE(inner, nullptr);
+    EXPECT_TRUE(owner.IsComposeLayout());
+    EXPECT_TRUE(owner.GetParsedStylesMap().empty());
+    EXPECT_EQ(0, owner.dirty());
+    EXPECT_EQ(0, child->element().dirty());
+    ASSERT_TRUE(root->Layout());
+    EXPECT_FLOAT_EQ(120, layout->GetBorderBoundWidth());
+    EXPECT_FLOAT_EQ(60, layout->GetBorderBoundHeight());
+    EXPECT_FLOAT_EQ(20, inner->GetBorderBoundWidth());
+    EXPECT_FLOAT_EQ(10, inner->GetBorderBoundHeight());
+    EXPECT_FLOAT_EQ(8, LeftFromAncestor(inner, layout));
+    EXPECT_FLOAT_EQ(4, TopFromAncestor(inner, layout));
+
+    const auto* fragment =
+        static_cast<const Fragment*>(owner.element_container());
+    EXPECT_FLOAT_EQ(120, fragment->LayoutResult().GetBorderBoxWidth());
+    EXPECT_FALSE(child->Layout());
+    ASSERT_TRUE(root->Update(box));
+    EXPECT_FALSE(root->Layout());
+    box.width = 96;
+    box.left = 12;
+    ASSERT_TRUE(root->Update(box));
+    EXPECT_TRUE(layout->IsDirty());
+    ASSERT_TRUE(root->Layout());
+    EXPECT_FLOAT_EQ(96, layout->GetBorderBoundWidth());
+    EXPECT_FLOAT_EQ(96, fragment->LayoutResult().GetBorderBoxWidth());
+    EXPECT_FLOAT_EQ(12, LeftFromAncestor(inner, layout));
+
+    ASSERT_TRUE(root->Update({}));
+    ASSERT_TRUE(root->Layout());
+    EXPECT_FLOAT_EQ(20, layout->GetBorderBoundWidth());
+    EXPECT_FLOAT_EQ(10, layout->GetBorderBoundHeight());
+    EXPECT_FLOAT_EQ(0, LeftFromAncestor(inner, layout));
+    EXPECT_FLOAT_EQ(0, TopFromAncestor(inner, layout));
+    EXPECT_EQ(layout, owner.slnode());
+    EXPECT_EQ(inner, child->element().slnode());
+    EXPECT_EQ(0, owner.dirty());
+    ASSERT_TRUE(root->Remove(*child));
+  }
+}
+
+TEST_P(ModifierElementTest, DirectComposeViewMountsWithoutFiberFlush) {
+  PageOptions options;
+  options.SetEmbeddedMode(EmbeddedMode::FRAGMENT_LAYER_RENDER);
+  tasm->SetPageOptions(options);
+  auto root = ComposeView::Create(manager, {120, 60});
+  auto first = ComposeView::Create(manager, {20, 10});
+  auto last = ComposeView::Create(manager, {30, 15});
+  ASSERT_TRUE(root && first && last);
+  const auto& owner = root->element();
+  auto* first_layout = first->element().slnode();
+  auto* first_fragment = first->element().element_container();
+  ASSERT_NE(first_fragment, nullptr);
+  ASSERT_TRUE(root->InsertBefore(*last, nullptr));
+  ASSERT_TRUE(root->InsertBefore(*first, &*last));
+  ASSERT_EQ(2u, owner.children().size());
+  ASSERT_EQ(2u, owner.logical_children().size());
+  EXPECT_EQ(&first->element(), owner.children()[0].get());
+  EXPECT_EQ(&last->element(), owner.logical_children()[1].get());
+  EXPECT_EQ(&owner, first->element().parent());
+  EXPECT_EQ(owner.slnode(), first_layout->ParentLayoutObject());
+  EXPECT_EQ(owner.element_container(), first_fragment->parent());
+  EXPECT_EQ(&last->element(), owner.children()[0]->next_render_sibling());
+  EXPECT_EQ(0, owner.dirty());
+  EXPECT_FALSE(root->InsertBefore(*first, nullptr));
+  EXPECT_FALSE(first->InsertBefore(*root, nullptr));
+  EXPECT_FALSE(last->Remove(*first));
+
+  ASSERT_TRUE(root->Layout());
+  ASSERT_TRUE(first->Update({25, 10}));
+  ASSERT_TRUE(root->Layout());
+  EXPECT_FLOAT_EQ(25, first_layout->GetBorderBoundWidth());
+  ASSERT_TRUE(root->Remove(*first));
+  ASSERT_TRUE(root->Layout());
+  EXPECT_EQ(nullptr, first->element().parent());
+  EXPECT_EQ(nullptr, first_layout->ParentLayoutObject());
+  EXPECT_EQ(nullptr, first_fragment->parent());
+  EXPECT_FALSE(root->Remove(*first));
+  EXPECT_FALSE(first->InsertBefore(*root, &*last));
+  ASSERT_TRUE(last->InsertBefore(*first, nullptr));
+  EXPECT_EQ(last->element().slnode(), first_layout->ParentLayoutObject());
+  EXPECT_EQ(last->element().element_container(), first_fragment->parent());
+  EXPECT_EQ(0, owner.dirty());
+  EXPECT_EQ(0, last->element().dirty());
+  ASSERT_TRUE(last->Remove(*first));
+  ASSERT_TRUE(root->Remove(*last));
+  EXPECT_TRUE(owner.children().empty());
+  EXPECT_TRUE(owner.logical_children().empty());
+}
+
+TEST_P(ModifierElementTest, DirectComposeViewValidatesBeforeCommit) {
+  CreateComposePage();
+  EXPECT_FALSE(ComposeView::Create(manager, {}));
+  PageOptions options;
+  options.SetEmbeddedMode(EmbeddedMode::FRAGMENT_LAYER_RENDER);
+  tasm->SetPageOptions(options);
+  EXPECT_FALSE(ComposeView::Create(manager, {-1, 0}));
+  auto view = ComposeView::Create(manager, {40, 30});
+  ASSERT_TRUE(view);
+  EXPECT_FALSE(view->Update({50, 60, -1}));
+  EXPECT_FALSE(view->Update({std::numeric_limits<float>::infinity(), 60}));
+  EXPECT_FALSE(view->Update({50, std::numeric_limits<float>::quiet_NaN()}));
+  auto* layout = view->element().slnode();
+  ASSERT_TRUE(view->Layout());
+  EXPECT_FLOAT_EQ(40, layout->GetBorderBoundWidth());
+  EXPECT_FLOAT_EQ(30, layout->GetBorderBoundHeight());
+}
 
 TEST_P(ModifierElementTest, RowTextBaselinesFollowPaddingParentDataAndReset) {
   platform_impl_->text_layout_impl_ =

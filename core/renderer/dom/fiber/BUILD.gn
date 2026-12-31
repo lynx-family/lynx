@@ -19,6 +19,8 @@ fiber_shared_sources = [
   "compose_graphics_layer.cc",
   "compose_graphics_layer.h",
   "compose_modifier_applicator.h",
+  "compose_view.cc",
+  "compose_view.h",
   "custom_layout.cc",
   "custom_layout.h",
   "element_simple_style.cc",

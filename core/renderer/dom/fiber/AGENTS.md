@@ -21,6 +21,11 @@ This directory contains fiber-specific element implementations and tree-resoluti
 - List-related fiber changes often need to stay aligned with list scheduler adapters and renderer list integrations.
 - Frame load callbacks must return through the parallel reduce phase before accessing engine-owned state, then use the pipeline's deferred queue if rendering is active. Keep weak-pointer creation on the engine thread and validate the frame's lifetime and current source when dispatching deferred callbacks.
 
+## Isolated FLR views
+
+- `ComposeView` accepts resolved physical boxes in layout units. Keep it opt-in. `MarkAsComposeLayout()` alone does not opt a node out of Fiber style resolution or tree actions.
+- Check `dom_unittest_exec --gtest_filter='*DirectComposeView*'` without a Fiber flush. Verify both the SLNode and Fragment results. An empty action queue alone is insufficient since Fiber can also insert children directly.
+
 ## Common Regression Symptoms
 
 - Conditional or looped subtrees render incorrectly or retain stale nodes after tree-resolution changes.
