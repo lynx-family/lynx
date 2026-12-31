@@ -25,7 +25,7 @@ def gn_clean(root_path):
   result = subprocess.check_call(command, shell=True, cwd=root_path)
   return result
 
-def gen_build_file(platform, arch, debug, root_path, type, sysroot, is_static=False):
+def gen_build_file(platform, arch, debug, root_path, type, sysroot, is_static=False, use_sccache=False):
   gn_path = os.path.join(root_path, 'buildtools', 'gn', f'gn{gn_suffix}')
   output_path = os.path.join(root_path, 'out', 'Default')
   is_debug = 'false'
@@ -78,6 +78,8 @@ def gen_build_file(platform, arch, debug, root_path, type, sysroot, is_static=Fa
 
   if len(arch) > 0:
     args += " target_cpu=\"%s\"" % (arch)
+  if use_sccache:
+    args += ' use_sccache=true'
 
   command = [gn_path, 'gen', output_path, f'--args={args}']
   print(subprocess.list2cmdline(command))
@@ -173,13 +175,13 @@ def copy_wasm_target(root_path, type):
   shutil.copy(js_src_path, dst_root_path)
   shutil.copy(typing_src_path, dst_root_path)
 
-def build_target(platform, arch, debug, root_path, show_log, type, need_clean, sysroot, is_static=False):
+def build_target(platform, arch, debug, root_path, show_log, type, need_clean, sysroot, is_static=False, use_sccache=False):
   if need_clean:
     result = gn_clean(root_path)
     if result != 0:
       return result
 
-  result = gen_build_file(platform, arch, debug, root_path, type, sysroot, is_static)
+  result = gen_build_file(platform, arch, debug, root_path, type, sysroot, is_static, use_sccache=use_sccache)
   if result != 0:
     return result
 
@@ -232,17 +234,17 @@ def copy_static_lib_target(folder_name, arch, debug, root_path, type):
   shutil.copy(src_path, dst_path)
   strip_static_lib(os.path.join(dst_path, output_name))
 
-def build(system, debug, root_path, show_log, type, is_wasm, need_clean, is_local, sysroot, is_static=False):
+def build(system, debug, root_path, show_log, type, is_wasm, need_clean, is_local, sysroot, is_static=False, use_sccache=False):
   # TODO(wangqingyu): remove wasm build when is_local after bumping up lynx-speedy
   if is_wasm:
     system = platform.system().lower()
-    result = build_target(system, 'wasm', debug, root_path, show_log, type, need_clean, sysroot, is_static)
+    result = build_target(system, 'wasm', debug, root_path, show_log, type, need_clean, sysroot, is_static, use_sccache=use_sccache)
     if result != 0:
       return result
     copy_wasm_target(root_path, type)
   elif is_static:
     if system == 'darwin':
-      result = build_target(system, machine, debug, root_path, show_log, type, need_clean, sysroot, is_static)
+      result = build_target(system, machine, debug, root_path, show_log, type, need_clean, sysroot, is_static, use_sccache=use_sccache)
       if result != 0:
         return result
       result = build_static_lib_by_ninja(root_path, show_log, type)
@@ -253,7 +255,7 @@ def build(system, debug, root_path, show_log, type, is_wasm, need_clean, is_loca
         return 0
       copy_static_lib_target(system, machine, debug, root_path, type)
       other_machine = [m for m in ['x64', 'arm64'] if m != machine][0]
-      result = build_target(system, other_machine, debug, root_path, show_log, type, need_clean, sysroot, is_static)
+      result = build_target(system, other_machine, debug, root_path, show_log, type, need_clean, sysroot, is_static, use_sccache=use_sccache)
       if result != 0:
         return result
       result = build_static_lib_by_ninja(root_path, show_log, type)
@@ -262,7 +264,7 @@ def build(system, debug, root_path, show_log, type, is_wasm, need_clean, is_loca
       copy_static_lib_target(system, other_machine, debug, root_path, type)
       return 0
     elif system == 'linux':
-      result = build_target(system, '', debug, root_path, show_log, type, need_clean, sysroot, is_static)
+      result = build_target(system, '', debug, root_path, show_log, type, need_clean, sysroot, is_static, use_sccache=use_sccache)
       if result != 0:
         return result
       result = build_static_lib_by_ninja(root_path, show_log, type)
@@ -270,7 +272,7 @@ def build(system, debug, root_path, show_log, type, is_wasm, need_clean, is_loca
         return result
       copy_static_lib_target(system, '', debug, root_path, type)
     elif system == 'windows':
-      result = build_target(system, '', debug, root_path, show_log, type, need_clean, sysroot, is_static)
+      result = build_target(system, '', debug, root_path, show_log, type, need_clean, sysroot, is_static, use_sccache=use_sccache)
       if result != 0:
         return result
       result = build_static_lib_by_ninja(root_path, show_log, type)
@@ -281,7 +283,7 @@ def build(system, debug, root_path, show_log, type, is_wasm, need_clean, is_loca
       return -1
   else:
     if system == 'darwin':
-      result = build_target(system, machine, debug, root_path, show_log, type, need_clean, sysroot, is_static)
+      result = build_target(system, machine, debug, root_path, show_log, type, need_clean, sysroot, is_static, use_sccache=use_sccache)
       if result != 0:
         return result
       if is_local:
@@ -295,7 +297,7 @@ def build(system, debug, root_path, show_log, type, is_wasm, need_clean, is_loca
       # For darwin release build, need build not only for current machine, but also for the other machine
       # TODO(wangqingyu): chaning other_machine to list if darwin has more supported machine
       other_machine = [m for m in ['x64', 'arm64'] if m != machine][0]
-      result = build_target(system, other_machine, debug, root_path, show_log, type, need_clean, sysroot, is_static)
+      result = build_target(system, other_machine, debug, root_path, show_log, type, need_clean, sysroot, is_static, use_sccache=use_sccache)
       if result != 0:
         return result
       copy_target(system, other_machine, debug, root_path, type)
@@ -306,7 +308,7 @@ def build(system, debug, root_path, show_log, type, is_wasm, need_clean, is_loca
         return result
       return 0
     elif system == 'linux':
-      result = build_target(system, '', debug, root_path, show_log, type, need_clean, sysroot, is_static)
+      result = build_target(system, '', debug, root_path, show_log, type, need_clean, sysroot, is_static, use_sccache=use_sccache)
       if result != 0:
         return result
       copy_target(system, '', debug, root_path, type)
@@ -324,6 +326,12 @@ def parse_bool(value):
     return False
   raise argparse.ArgumentTypeError('expected a boolean value')
 
+def get_env_bool(name, default=False):
+  value = os.environ.get(name)
+  if value is None or value == '':
+    return default
+  return parse_bool(value)
+
 def parse_args():
   parser = argparse.ArgumentParser()
   parser.add_argument('-p', '--platform', help='Target platform')
@@ -335,6 +343,7 @@ def parse_args():
   parser.add_argument('--wasm', type=bool, default=False, help='Build wasm product')
   parser.add_argument('--static', type=bool, default=False, help='Build static library instead of node module')
   parser.add_argument('--sysroot', type=str, default='', help='Custom sysroot for build on linux')
+  parser.add_argument('--use-sccache', dest='use_sccache', type=parse_bool, nargs='?', const=True, default=get_env_bool('OLIVER_USE_SCCACHE', False), help='Enable sccache compiler prefix in GN args')
   return parser.parse_args()
 
 def main():
@@ -351,7 +360,7 @@ def main():
 
   file_path = os.path.dirname(os.path.abspath(__file__))
   root_path = os.path.abspath(os.path.join(file_path, '..'))
-  result = build(platform, is_debug, root_path, is_show_log, type, is_wasm, need_clean, is_local, sysroot, is_static)
+  result = build(platform, is_debug, root_path, is_show_log, type, is_wasm, need_clean, is_local, sysroot, is_static, use_sccache=args.use_sccache)
   if result != 0:
     return result
   return 0

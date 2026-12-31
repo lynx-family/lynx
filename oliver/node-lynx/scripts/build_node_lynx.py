@@ -57,13 +57,16 @@ def build(root, oliver):
     gn_args += f' is_debug={str(args.debug).lower()}'
     if args.sysroot:
       gn_args += f' target_sysroot="{root / args.sysroot}"'
+    if getattr(args, 'use_sccache', False):
+      gn_args += ' use_sccache=true'
     subprocess.run([*cmd, f'--args={gn_args}'], cwd=root, env=env, check=True)
     oliver.build_by_ninja(root, args.show_log)
     oliver.copy_target('linux', '', args.debug, root, 'node-lynx')
     platform = 'linux-x64'
   elif args.platform == 'darwin':
     result = oliver.build('darwin', args.debug, root, args.show_log, 'node-lynx',
-                          False, args.clean, args.local, args.sysroot)
+                          False, args.clean, args.local, args.sysroot,
+                          use_sccache=getattr(args, 'use_sccache', False))
     if result:
       raise SystemExit(result)
     platform = 'darwin-arm64'
