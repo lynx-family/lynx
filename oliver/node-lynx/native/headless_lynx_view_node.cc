@@ -25,7 +25,9 @@
 #include <utility>
 #include <vector>
 
+#include "clay/common/service/service_manager.h"
 #include "clay/lynx_adaptor/ui_delegate_clay.h"
+#include "clay/shell/common/services/raster_frame_service.h"
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/view_context.h"
 #include "platform/embedder/lynx_devtool/devtool_env_embedder.h"
@@ -1113,7 +1115,9 @@ struct ViewState {
   std::mutex mutex;
   bool destroyed = false;
   bool window_closed = false;
-  bool has_frame = false;
+  // A pending repaint blocks new waiters, but the last submitted pixels and
+  // their layout remain readable until the surface or content is replaced.
+  bool frame_ready = false;
   int expected_frame_width = 0;
   int expected_frame_height = 0;
   LayoutSize target_layout;
@@ -1131,6 +1135,11 @@ struct ViewState {
   std::weak_ptr<NodeLynxRenderer> renderer;
   napi_ref resource_fetcher_ref = nullptr;
   napi_ref error_handler_ref = nullptr;
+
+  void ClearFrame() {
+    frame_ready = false;
+    rgba_frame.clear();
+  }
 };
 
 JsDispatcher* GetDispatcher(const std::shared_ptr<ViewState>& state) {
@@ -1233,7 +1242,7 @@ class NodeLynxRenderer final : public pub::LynxWindowlessRenderer {
       state->frame_width = width;
       state->frame_height = frame_height;
       state->rgba_frame = std::move(rgba);
-      state->has_frame = true;
+      state->frame_ready = true;
       frame_waiters.swap(state->frame_waiters);
       dispatcher = state->dispatcher;
     }
@@ -1273,7 +1282,7 @@ class NodeLynxRenderer final : public pub::LynxWindowlessRenderer {
       state->frame_width = static_cast<int>(paint_info.width);
       state->frame_height = static_cast<int>(paint_info.height);
       state->rgba_frame.clear();
-      state->has_frame = true;
+      state->frame_ready = true;
       frame_waiters.swap(state->frame_waiters);
       dispatcher = state->dispatcher;
     }
@@ -1885,6 +1894,8 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
   }
 
  private:
+  enum class FrameSyncReason { kCapture, kWait, kBeginFrame };
+
   static HeadlessLynxViewNode* Unwrap(napi_env env, napi_value js_this) {
     HeadlessLynxViewNode* obj = nullptr;
     napi_unwrap(env, js_this, reinterpret_cast<void**>(&obj));
@@ -2267,19 +2278,19 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
       return promise;
     }
 
-    if (const char* error = obj->SyncFrameSize(/*wait_for_paint=*/true)) {
+    if (const char* error = obj->SyncFrameSize(FrameSyncReason::kWait)) {
       napi_reject_deferred(env, deferred, CreateError(env, error));
       return promise;
     }
-    bool has_frame = false;
+    bool frame_ready = false;
     {
       std::lock_guard<std::mutex> lock(obj->state_->mutex);
-      has_frame = obj->state_->has_frame;
-      if (!has_frame) {
+      frame_ready = obj->state_->frame_ready;
+      if (!frame_ready) {
         obj->state_->frame_waiters.push_back(deferred);
       }
     }
-    if (has_frame) {
+    if (frame_ready) {
       napi_resolve_deferred(env, deferred, GetUndefined(env));
     }
     return promise;
@@ -2308,7 +2319,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
       return nullptr;
     }
 
-    if (const char* error = obj->SyncFrameSize()) {
+    if (const char* error = obj->SyncFrameSize(FrameSyncReason::kCapture)) {
       ThrowError(env, error);
       return nullptr;
     }
@@ -2318,7 +2329,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
     std::vector<uint8_t> frame;
     {
       std::lock_guard<std::mutex> lock(obj->state_->mutex);
-      if (!obj->state_->has_frame || obj->state_->rgba_frame.empty()) {
+      if (obj->state_->rgba_frame.empty()) {
         ThrowError(env, "no frame has been rendered");
         return nullptr;
       }
@@ -2911,8 +2922,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
     state_->target_layout = {width_, height_};
     state_->expected_frame_width = expected_width;
     state_->expected_frame_height = expected_height;
-    state_->has_frame = false;
-    state_->rgba_frame.clear();
+    state_->ClearFrame();
   }
 
   void PerformLoadTemplate(TemplateLoadRequest request,
@@ -2945,8 +2955,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
       state_->active_load_seq = request.seq;
       state_->load_waiters.push_back(
           PendingLoadWaiter{request.seq, request.id, request.deferred});
-      state_->has_frame = false;
-      state_->rgba_frame.clear();
+      state_->ClearFrame();
     }
     if (NodeHostScript::IsInstalled()) {
       NodeHostScript::UpdateViewUrl(TemplateRenderer()->GetViewId(),
@@ -3199,7 +3208,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
       {
         std::lock_guard<std::mutex> lock(state_->mutex);
         ++state_->requested_paint;
-        state_->has_frame = false;
+        state_->ClearFrame();
       }
       // Changes can affect the pixels without changing the layout.
       page->RequestPaintBase();
@@ -3208,7 +3217,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
   }
 
   void OnBeginFrame() override {
-    if (const char* error = SyncFrameSize(/*wait_for_paint=*/true)) {
+    if (const char* error = SyncFrameSize(FrameSyncReason::kBeginFrame)) {
       client_->OnReceivedError(kLocalErrorCode, error);
       return;
     }
@@ -3219,19 +3228,23 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
       std::lock_guard<std::mutex> lock(state_->mutex);
       paint = state_->requested_paint;
     }
-    // Place a marker ahead of this frame on the raster queue so an older
-    // present cannot satisfy an update with the same dimensions.
     if (paint != queued_paint_) {
       queued_paint_ = paint;
-      page->GetTaskRunners().GetRasterTaskRunner()->PostTask(
-          [state = state_, paint]() {
-            std::lock_guard<std::mutex> lock(state->mutex);
-            state->raster_paint = paint;
-          });
+      dirty_since_queue_ = false;
+      // A retained tree can still draw after a raster queue marker, even at
+      // the expected size. Require a new tree before accepting this paint.
+      page->RequestPaintBase();
+      clay::Puppet<clay::Owner::kUI, clay::RasterFrameService> raster =
+          page->GetServiceManager()->GetService<clay::RasterFrameService>();
+      raster.Act([state = state_, paint](auto& service) {
+        service.InvalidateRetainedFrames();
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->raster_paint = paint;
+      });
     }
   }
 
-  const char* SyncFrameSize(bool wait_for_paint = false) {
+  const char* SyncFrameSize(FrameSyncReason reason) {
     auto* page = AutoSizeEnabled() ? GetPageView() : nullptr;
     if (!page || !page->HasMeaningfulLayout()) {
       return nullptr;
@@ -3266,21 +3279,32 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
         metrics.physical_width != width || metrics.physical_height != height;
     // A style change can leave both axes pinned at their limits. Wait for
     // its paint even when the previous frame already has the target size.
-    const bool pending = wait_for_paint && page->HasPendingFrameChanges();
+    const bool pending =
+        reason != FrameSyncReason::kCapture && page->HasPendingFrameChanges();
+    bool request_frame = false;
     {
       std::lock_guard<std::mutex> lock(state_->mutex);
       state_->target_layout = layout;
       state_->expected_frame_width = static_cast<int>(width);
       state_->expected_frame_height = static_cast<int>(height);
-      if (resize || (pending && state_->has_frame)) {
+      // A UI frame can consume dirty flags before the next JS wait.
+      // Only an explicit wait may supersede an in-flight same-size paint.
+      // Doing so on every BeginFrame can starve waiters during animation.
+      const bool queued = state_->requested_paint == queued_paint_;
+      if (pending && queued) dirty_since_queue_ = true;
+      const bool wait_for_update =
+          reason == FrameSyncReason::kWait && queued && dirty_since_queue_;
+      if (resize || (pending && state_->frame_ready) || wait_for_update) {
         ++state_->requested_paint;
-        state_->has_frame = false;
+        state_->frame_ready = false;
+        request_frame = !resize && !pending;
       }
       if (resize) {
         std::vector<uint8_t>().swap(state_->rgba_frame);
       }
     }
     if (!resize) {
+      if (request_frame) page->RequestPaint();
       if (auto_width_ && page->Width() <= 0) {
         page->SetWidth(1 / metrics.device_pixel_ratio);
       }
@@ -3411,6 +3435,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
   double max_width_ = 0;
   double max_height_ = 0;
   uint64_t queued_paint_ = 0;
+  bool dirty_since_queue_ = false;
   bool windowed_ = false;
   WindowedLynxViewOptions window_options_;
   bool destroyed_ = false;
