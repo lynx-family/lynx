@@ -1592,14 +1592,11 @@ void Element::RemoveNodeInternal(const fml::RefPtr<Element> &child,
   DetachNodeFromElementTree(child, index, update_logical_children);
 }
 
-void Element::DetachNodeFromElementTree(const fml::RefPtr<Element> &child,
+// Keep the existing Fiber removal hot path free of an extra call at -Oz.
+ALWAYS_INLINE void Element::UnlinkChild(const fml::RefPtr<Element> &child,
                                         int32_t index,
                                         bool update_logical_children,
                                         Element *move_destination) {
-  // Capture next sibling before removal for next-sibling combinator (A + B).
-  Element *next_sibling_of_removed = child->next_sibling();
-
-  // take care: NotifyNodeRemoved after removeAction inserted!
   OnNodeRemoved(child.get());
   TreeResolver::NotifyNodeRemoved(this, child.get());
 
@@ -1609,6 +1606,17 @@ void Element::DetachNodeFromElementTree(const fml::RefPtr<Element> &child,
     RemoveLogicalChild(child);
   }
   removed->set_parent(move_destination);
+}
+
+void Element::DetachNodeFromElementTree(const fml::RefPtr<Element> &child,
+                                        int32_t index,
+                                        bool update_logical_children,
+                                        Element *move_destination) {
+  // Capture next sibling before removal for next-sibling combinator (A + B).
+  Element *next_sibling_of_removed = child->next_sibling();
+
+  // OnNodeRemoved must run after any deferred removal has been queued.
+  UnlinkChild(child, index, update_logical_children, move_destination);
 
   // Invalidate next sibling for next-sibling combinator (A + B).
   if (next_sibling_of_removed && HasAdjacentSiblingRulesForChildren()) {
@@ -1616,6 +1624,54 @@ void Element::DetachNodeFromElementTree(const fml::RefPtr<Element> &child,
   }
 
   MarkDirty(kDirtyTree);
+}
+
+void Element::CommitResolvedLayout() {
+  DCHECK(EnableFragmentLayerRender());
+  if (IsNewlyCreated()) {
+    // The factory may mark a fresh view for selector matching. Its owner
+    // supplied the complete layout and will never call FlushActions().
+    DCHECK((dirty_ & ~(kDirtyCreated | kDirtyStyle)) == 0);
+    dirty_ &= ~kDirtyStyle;
+    flush_required_ = false;
+  }
+  RequestLayout();
+  element_container()->InvalidateForRedraw();
+  PerformElementContainerCreateOrUpdate(true, true);
+}
+
+bool Element::InsertResolvedChild(const fml::RefPtr<Element> &child,
+                                  Element *before) {
+  DCHECK(EnableFragmentLayerRender());
+  if (!child || child->element_manager() != element_manager() ||
+      child->parent() || child->render_parent() ||
+      (before && before->parent() != this)) {
+    return false;
+  }
+  for (auto *ancestor = this; ancestor; ancestor = ancestor->parent()) {
+    if (ancestor == child.get()) return false;
+  }
+  const int index = before ? IndexOf(before) : -1;
+  if (before && index < 0) return false;
+  AttachNodeToElementTree(child, before, index, true);
+  HandleInsertChildAction(child.get(), index, before);
+  RequestLayout();
+  return true;
+}
+
+bool Element::RemoveResolvedChild(const fml::RefPtr<Element> &child) {
+  DCHECK(EnableFragmentLayerRender());
+  if (!child || child->parent() != this || child->render_parent() != this) {
+    return false;
+  }
+  const int index = IndexOf(child.get());
+  if (index < 0) return false;
+  // The caller may have passed a reference into the child list itself.
+  auto retained = child;
+  UnlinkChild(retained, index, true, nullptr);
+  HandleRemoveChildAction(retained.get());
+  RequestLayout();
+  return true;
 }
 
 void Element::InsertedInto(Element *insertion_point) {

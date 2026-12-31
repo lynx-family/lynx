@@ -903,6 +903,12 @@ class Element : public lepus::RefCounted,
                                   bool destroy, bool update_logical_children);
   virtual void InsertedInto(Element* insertion_point);
   virtual void RemovedFrom(Element* insertion_point);
+  // Engine-thread commits for isolated FLR trees with resolved geometry.
+  // The owner must not mix these operations with pending Fiber mutations.
+  void CommitResolvedLayout();
+  bool InsertResolvedChild(const fml::RefPtr<Element>& child, Element* before);
+  bool RemoveResolvedChild(const fml::RefPtr<Element>& child);
+
   void HandleInsertChildAction(Element* child, int index, Element* ref_node);
   void HandleRemoveChildAction(Element* child);
   void HandleRemoveSelf(Element* removal_point, Element* render_parent);
@@ -2636,6 +2642,8 @@ class Element : public lepus::RefCounted,
   void AttachNodeToElementTree(const fml::RefPtr<Element>& child,
                                Element* ref_node, int32_t index,
                                bool update_logical_children);
+  void UnlinkChild(const fml::RefPtr<Element>& child, int32_t index,
+                   bool update_logical_children, Element* move_destination);
   void DetachNodeFromElementTree(const fml::RefPtr<Element>& child,
                                  int32_t index, bool update_logical_children,
                                  Element* move_destination = nullptr);
