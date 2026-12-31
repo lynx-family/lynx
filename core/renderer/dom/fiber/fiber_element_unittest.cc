@@ -28389,7 +28389,6 @@ void ExpectNativeListRecomposition(FiberElementTest* test, bool horizontal) {
   auto* list = static_cast<ListElement*>(handle->content_element().get());
   list->SetStyle(kPropertyIDWidth, lepus::Value("200px"));
   list->SetStyle(kPropertyIDHeight, lepus::Value("200px"));
-  list->SetAttribute("enable-decoupled-list", lepus::Value(true));
   list->SetAttribute("scroll-orientation",
                      lepus::Value(horizontal ? "horizontal" : "vertical"));
   list->SetAttribute("experimental-batch-render-strategy", lepus::Value(0));
@@ -28501,7 +28500,6 @@ TEST_P(FiberElementTest,
   auto* list = static_cast<ListElement*>(handle->content_element().get());
   list->SetStyle(CSSPropertyID::kPropertyIDWidth, lepus::Value("200px"));
   list->SetStyle(CSSPropertyID::kPropertyIDHeight, lepus::Value("200px"));
-  list->SetAttribute("enable-decoupled-list", lepus::Value(true));
   list->SetAttribute("experimental-batch-render-strategy", lepus::Value(0));
   page->InsertNode(handle->mount_root());
   auto items = lepus::CArray::Create();
@@ -29449,7 +29447,6 @@ TEST_P(FiberElementTest, ComposeStickyProjectionUsesMeasuredElementOutput) {
   auto* list = static_cast<ListElement*>(handle->content_element().get());
   list->SetStyle(kPropertyIDWidth, lepus::Value("200px"));
   list->SetStyle(kPropertyIDHeight, lepus::Value("100px"));
-  list->SetAttribute("enable-decoupled-list", lepus::Value(true));
   list->SetAttribute("experimental-batch-render-strategy", lepus::Value(0));
   list->SetAttribute("scroll-orientation", lepus::Value("vertical"));
   page->InsertNode(handle->mount_root());

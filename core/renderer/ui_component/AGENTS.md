@@ -6,7 +6,7 @@ This directory groups renderer-owned UI component implementations. Today the pri
 
 ## Module Map
 
-- `list/`: list container adapters, layout managers, event helpers, animation helpers, and list-specific unit tests.
+- `list/`: renderer-side list mediators. Shared types, the list container, and layout managers live in `core/list/`.
 
 ## Key Files And Boundaries
 
@@ -32,7 +32,8 @@ This directory groups renderer-owned UI component implementations. Today the pri
 
 Follow the child component's validation guidance. For list-related changes, start with:
 
-- `internal_list_container_testset_exec`
+- `dom_unittest_exec`
+- `list_container_testset_exec`
 
 ## Notes
 

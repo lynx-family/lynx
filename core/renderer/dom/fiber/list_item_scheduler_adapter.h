@@ -10,7 +10,7 @@
 
 #include "base/include/closure.h"
 #include "core/base/thread/once_task.h"
-#include "core/renderer/ui_component/list/list_types.h"
+#include "core/list/decoupled_list_types.h"
 
 namespace lynx {
 namespace tasm {

@@ -286,6 +286,7 @@ lynx_core_source_set("cpp") {
     "ui/utils/ui_sticky_scroller.h",
   ]
 
+  public_deps = [ "../../../../../../core/list:list_container_public" ]
   deps = [
     ":static_task_napi_bridge",
     "../../../../../../core/gesture:gesture",

@@ -12,9 +12,9 @@
 #include <vector>
 
 #include "base/include/fml/memory/weak_ptr.h"
+#include "core/list/decoupled_list_types.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
-#include "core/renderer/ui_component/list/list_types.h"
 #include "core/renderer/ui_component/list/mediator/list_mediator.h"
 #include "core/renderer/ui_wrapper/layout/list_node.h"
 #include "core/runtime/lepusng/jsvalue_helper.h"

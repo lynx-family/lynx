@@ -61,7 +61,7 @@ class ScrollEventCallbackManager {
                  // control
   };
 
-  // MUST align with lynx/core/renderer/ui_component/list/list_types.h
+  // MUST align with lynx/core/list/decoupled_list_types.h
   enum class EventSource {
     kDiff = 0,
     kLayout,

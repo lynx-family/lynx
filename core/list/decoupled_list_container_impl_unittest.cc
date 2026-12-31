@@ -2,6 +2,8 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <map>
+
 #include "core/runtime/lepus/json_parser.h"
 
 #define private public
@@ -826,6 +828,67 @@ TEST_LIST_CONTAINER_RESOLVE_PROP(ExperimentalBatchRenderStrategy) {
       static_cast<int>(
           BatchRenderStrategy::kAsyncResolvePropertyAndElementTree));
   EXPECT_FALSE(list_container_impl_->ResolveAttribute(*key, *value));
+}
+
+TEST_F(ListContainerImplTest, BatchBindFinishesOnlyRequestedItems) {
+  // Insert A, B, and C, then request bindings for A and B only.
+  testing::RadonDataSource data{.item_keys_ = {"A", "B", "C"},
+                                .insertion_ = {0, 1, 2}};
+  LIST_CONTAINER_DEFINE_PROP_LEPUS_VALUE(
+      RadonListPlatformInfo, lepus::Value(data.GenerateDataSource()));
+  list_container_impl_->SetEnableBatchRender(true);
+  list_container_impl_->ResolveAttribute(*key, value);
+  list_container_impl_->PropsUpdateFinish();
+  auto* adapter = list_container_impl_->list_adapter();
+  auto* a = adapter->GetItemHolderForIndex(0);
+  auto* b = adapter->GetItemHolderForIndex(1);
+  auto* c = adapter->GetItemHolderForIndex(2);
+  ASSERT_NE(a, nullptr);
+  ASSERT_NE(b, nullptr);
+  ASSERT_NE(c, nullptr);
+
+  std::map<int32_t, int64_t> operation_ids;
+  EXPECT_CALL(*mock_list_element_,
+              ComponentAtIndexes(::testing::_, ::testing::_, ::testing::_))
+      .WillOnce([&](const auto& indexes, const auto& ids, bool) {
+        ASSERT_EQ(indexes->Length(), 2);
+        ASSERT_EQ(ids->Length(), 2);
+        for (int i = 0; i < 2; ++i) {
+          operation_ids.emplace(indexes->GetValueAtIndex(i)->Int32(),
+                                ids->GetValueAtIndex(i)->Int64());
+        }
+      });
+  // Intercept updates as the layout manager does during a batch bind so the
+  // completion callback cannot start another layout pass.
+  list_container_impl_->StartInterceptListElementUpdated();
+  adapter->BindItemHolders({a, b});
+  ASSERT_THAT(operation_ids,
+              ::testing::ElementsAre(::testing::Key(0), ::testing::Key(1)));
+  EXPECT_TRUE(adapter->IsBinding(a));
+  EXPECT_TRUE(adapter->IsBinding(b));
+  EXPECT_TRUE(adapter->IsDirty(c));
+
+  // Return B and A in one callback, each with its original operation ID.
+  mock_list_element_->AddListItemElement(
+      "A", std::make_unique<MockListItemElement>(2));
+  mock_list_element_->AddListItemElement(
+      "B", std::make_unique<MockListItemElement>(3));
+  auto* element_a = mock_list_element_->GetListItemElement("A");
+  auto* element_b = mock_list_element_->GetListItemElement("B");
+  auto options = std::make_shared<tasm::PipelineOptions>();
+  options->operation_ids_ = {operation_ids.at(1), operation_ids.at(0)};
+  list_container_impl_->FinishBindItemHolders({element_b, element_a}, options);
+  list_container_impl_->StopInterceptListElementUpdated();
+
+  // A and B are bound to their own elements. C stays dirty and unbound.
+  EXPECT_FALSE(adapter->IsBinding(a));
+  EXPECT_FALSE(adapter->IsBinding(b));
+  EXPECT_TRUE(adapter->IsFinishedBinding(a));
+  EXPECT_TRUE(adapter->IsFinishedBinding(b));
+  EXPECT_EQ(adapter->GetItemElementDelegate(a), element_a);
+  EXPECT_EQ(adapter->GetItemElementDelegate(b), element_b);
+  EXPECT_TRUE(adapter->IsDirty(c));
+  EXPECT_EQ(adapter->GetItemElementDelegate(c), nullptr);
 }
 
 TEST_LIST_CONTAINER_RESOLVE_PROP(ListDebugInfoLevel) {

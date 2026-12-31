@@ -11,8 +11,10 @@
 #define protected public
 
 #include "core/list/decoupled_list_container_impl.h"
+#include "core/list/decoupled_list_types.h"
 #include "core/renderer/dom/fiber/list_element.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
+#include "core/renderer/utils/base/base_def.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -147,7 +149,7 @@ TEST_F(ListElementTest, ResolveEnableNativeListUsesShellFirst) {
                                                false);
   manager_->SetEnableNativeListFromShell(true);
   page_config_->SetEnableNativeList(TernaryBool::FALSE_VALUE);
-  list_element_->SetAttribute(base::String(list::kCustomLisName),
+  list_element_->SetAttribute(base::String(list::kPropCustomListName),
                               lepus::Value("my-list"));
 
   list_element_->ResolveEnableNativeList();
@@ -164,20 +166,21 @@ TEST_F(ListElementTest, ResolveEnableNativeListUsesListContainerName) {
   ScopedExternalBoolEnv enable_native_list_env(LynxEnv::Key::ENABLE_NATIVE_LIST,
                                                false);
   page_config_->SetEnableNativeList(TernaryBool::FALSE_VALUE);
-  list_element_->SetAttribute(base::String(list::kCustomLisName),
-                              lepus::Value(list::kListContainer));
+  list_element_->SetAttribute(base::String(list::kPropCustomListName),
+                              lepus::Value(list::kPropValueListContainer));
 
   list_element_->ResolveEnableNativeList();
   list_element_->ResolvePlatformNodeTag();
 
   EXPECT_TRUE(list_element_->DisableListPlatformImplementation());
   EXPECT_FALSE(list_element_->enable_native_list_only_from_env_);
-  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(), list::kListContainer);
+  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(),
+            list::kPropValueListContainer);
 }
 
 TEST_F(ListElementTest, ScrollViewNewArchRedirectsListContainerName) {
-  list_element_->SetAttribute(base::String(list::kCustomLisName),
-                              lepus::Value(list::kListContainer));
+  list_element_->SetAttribute(base::String(list::kPropCustomListName),
+                              lepus::Value(list::kPropValueListContainer));
   list_element_->SetAttribute(base::String(kScrollNewArch),
                               lepus::Value(kTrue));
 
@@ -206,11 +209,12 @@ TEST_F(ListElementTest, ScrollViewNewArchDefaultsToFalse) {
   list_element_->ResolveEnableNativeList();
   list_element_->ResolvePlatformNodeTag();
 
-  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(), list::kListContainer);
+  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(),
+            list::kPropValueListContainer);
 }
 
 TEST_F(ListElementTest, ScrollViewNewArchDoesNotRedirectCustomList) {
-  list_element_->SetAttribute(base::String(list::kCustomLisName),
+  list_element_->SetAttribute(base::String(list::kPropCustomListName),
                               lepus::Value("my-list"));
   list_element_->SetAttribute(base::String(kScrollNewArch),
                               lepus::Value(kTrue));
@@ -229,7 +233,7 @@ TEST_F(ListElementTest, ResolveEnableNativeListUsesCustomListNameFirst) {
   ScopedExternalBoolEnv enable_native_list_env(LynxEnv::Key::ENABLE_NATIVE_LIST,
                                                true);
   page_config_->SetEnableNativeList(TernaryBool::TRUE_VALUE);
-  list_element_->SetAttribute(base::String(list::kCustomLisName),
+  list_element_->SetAttribute(base::String(list::kPropCustomListName),
                               lepus::Value("my-list"));
 
   list_element_->ResolveEnableNativeList();
@@ -252,7 +256,8 @@ TEST_F(ListElementTest, ResolveEnableNativeListUsesPageConfigTrue) {
 
   EXPECT_TRUE(list_element_->DisableListPlatformImplementation());
   EXPECT_FALSE(list_element_->enable_native_list_only_from_env_);
-  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(), list::kListContainer);
+  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(),
+            list::kPropValueListContainer);
 }
 
 TEST_F(ListElementTest, ResolveEnableNativeListUsesEnvWhenPageConfigUndefined) {
@@ -282,7 +287,7 @@ TEST_F(ListElementTest, ResolveEnableNativeListPageConfigFalseOverridesEnv) {
 
   EXPECT_FALSE(list_element_->DisableListPlatformImplementation());
   EXPECT_FALSE(list_element_->enable_native_list_only_from_env_);
-  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(), list::kList);
+  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(), kListNodeTag);
 }
 
 TEST_F(ListElementTest, ResolveEnableNativeListUsesEnvFalseFallback) {
@@ -297,7 +302,7 @@ TEST_F(ListElementTest, ResolveEnableNativeListUsesEnvFalseFallback) {
 
   EXPECT_FALSE(list_element_->DisableListPlatformImplementation());
   EXPECT_FALSE(list_element_->enable_native_list_only_from_env_);
-  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(), list::kList);
+  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(), kListNodeTag);
 }
 
 TEST_F(ListElementTest,
@@ -313,7 +318,8 @@ TEST_F(ListElementTest,
 
   EXPECT_TRUE(list_element_->DisableListPlatformImplementation());
   EXPECT_TRUE(list_element_->enable_native_list_only_from_env_);
-  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(), list::kListContainer);
+  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(),
+            list::kPropValueListContainer);
 }
 
 TEST_F(ListElementTest,
@@ -329,7 +335,8 @@ TEST_F(ListElementTest,
 
   EXPECT_TRUE(list_element_->DisableListPlatformImplementation());
   EXPECT_FALSE(list_element_->enable_native_list_only_from_env_);
-  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(), list::kListContainer);
+  EXPECT_EQ(list_element_->GetPlatformNodeTag().str(),
+            list::kPropValueListContainer);
 }
 
 TEST_F(ListElementTest, NewStylingDecoupledListReplaysListAxisGap) {
@@ -351,8 +358,8 @@ TEST_F(ListElementTest,
        NewStylingDecoupledListResolvesAttributeDerivedLayoutInputs) {
   auto list = CreateNewStylingNativeList();
 
-  list->SetAttribute(list::kScrollOrientation, lepus::Value("horizontal"));
-  list->SetAttribute(list::kSpanCount, lepus::Value(3));
+  list->SetAttribute(list::kPropScrollOrientation, lepus::Value("horizontal"));
+  list->SetAttribute(list::kPropSpanCount, lepus::Value(3));
   page_->FlushActionsAsRoot();
 
   EXPECT_EQ(ListScrollDirections(list.get()), std::make_pair(true, false));
@@ -361,7 +368,7 @@ TEST_F(ListElementTest,
       CSSValue(starlight::LinearOrientationType::kHorizontal)));
   EXPECT_EQ(ListSpanCount(list.get()), 3);
 
-  list->SetAttribute(list::kScrollOrientation, lepus::Value("vertical"));
+  list->SetAttribute(list::kPropScrollOrientation, lepus::Value("vertical"));
   page_->FlushActionsAsRoot();
 
   EXPECT_EQ(ListScrollDirections(list.get()), std::make_pair(false, true));
@@ -374,7 +381,8 @@ TEST_F(ListElementTest,
        NewStylingDecoupledListKeepsAxisGapAfterListTypeChange) {
   auto list = CreateNewStylingNativeList();
 
-  list->SetAttribute(list::kListType, lepus::Value(list::kListTypeFlow));
+  list->SetAttribute(list::kPropListType,
+                     lepus::Value(list::kPropValueListTypeFlow));
   page_->FlushActionsAsRoot();
 
   EXPECT_EQ(ListAxisGaps(list.get()), std::make_pair(12.f, 4.f));
