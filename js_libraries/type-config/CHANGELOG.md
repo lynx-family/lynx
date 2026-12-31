@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 4.6.0
+
+### Minor Changes
+
+- Publish the LynxSDK 4.6 package line aligned with LynxSDK 4.6 (no public `Config` entries added or removed relative to `4.5.0`).
+
+- Update `Config.enableRawInput` platform metadata and description to include iOS support.
+
 ## 4.5.0
 
 ### Minor Changes
