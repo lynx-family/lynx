@@ -404,6 +404,42 @@ TEST_P(ModifierElementTest, DirectComposeViewCommitsResolvedBox) {
   }
 }
 
+TEST_P(ModifierElementTest, DirectComposeViewPropagatesOnlyFrameConstraints) {
+  PageOptions options;
+  options.SetEmbeddedMode(EmbeddedMode::FRAGMENT_LAYER_RENDER);
+  tasm->SetPageOptions(options);
+  ComposeView::Box box{100, 50, 8, 8, 8, 8};
+  auto root = ComposeView::Create(manager, box);
+  auto content = ComposeView::Create(manager, {});
+  ASSERT_TRUE(root && content);
+  ASSERT_TRUE(root->InsertBefore(*content, nullptr));
+  auto* layout = content->element().slnode();
+  const auto* fragment =
+      static_cast<const Fragment*>(content->element().element_container());
+
+  ASSERT_TRUE(root->Layout());
+  EXPECT_FLOAT_EQ(0, layout->GetBorderBoundWidth());
+  EXPECT_FLOAT_EQ(0, layout->GetBorderBoundHeight());
+
+  // A padding carrier passes the remaining constraints to its content.
+  box.propagate_min_constraints = true;
+  ASSERT_TRUE(root->Update(box));
+  ASSERT_TRUE(root->Layout());
+  EXPECT_FLOAT_EQ(84, layout->GetBorderBoundWidth());
+  EXPECT_FLOAT_EQ(34, layout->GetBorderBoundHeight());
+  EXPECT_FLOAT_EQ(84, fragment->LayoutResult().GetBorderBoxWidth());
+  EXPECT_FLOAT_EQ(34, fragment->LayoutResult().GetBorderBoxHeight());
+  ASSERT_TRUE(root->Update(box));
+  EXPECT_FALSE(root->Layout());
+
+  box.propagate_min_constraints = false;
+  ASSERT_TRUE(root->Update(box));
+  ASSERT_TRUE(root->Layout());
+  EXPECT_FLOAT_EQ(0, layout->GetBorderBoundWidth());
+  EXPECT_FLOAT_EQ(0, layout->GetBorderBoundHeight());
+  ASSERT_TRUE(root->Remove(*content));
+}
+
 TEST_P(ModifierElementTest, DirectComposeViewMountsWithoutFiberFlush) {
   PageOptions options;
   options.SetEmbeddedMode(EmbeddedMode::FRAGMENT_LAYER_RENDER);

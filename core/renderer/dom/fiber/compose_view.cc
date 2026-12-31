@@ -59,6 +59,8 @@ void ComposeView::CommitBox(const Box& box) {
   changed |= style->SetPaddingTop(NLength::MakeUnitNLength(box.top));
   changed |= style->SetPaddingRight(NLength::MakeUnitNLength(box.right));
   changed |= style->SetPaddingBottom(NLength::MakeUnitNLength(box.bottom));
+  changed |=
+      style->SetXBoxPropagateMinConstraints(box.propagate_min_constraints);
   if (!changed && !element_->IsNewlyCreated()) return;
 
   element_->CommitResolvedLayout();

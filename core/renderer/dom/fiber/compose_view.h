@@ -25,6 +25,8 @@ class ComposeView final {
     float top{0};
     float right{0};
     float bottom{0};
+    // A modifier frame passes its minimum constraints to its content.
+    bool propagate_min_constraints{false};
   };
 
   static std::optional<ComposeView> Create(ElementManager* manager,
