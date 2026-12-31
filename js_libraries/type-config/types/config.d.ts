@@ -325,10 +325,11 @@ export interface Config {
   enableParseIntFlex?: boolean;
 
   /**
-   * Enables exclusive platform touch ownership and platform lifecycle and focus notifications for an Android or HarmonyOS Fragment Layer Rendering page. This setting is fixed when the page is initialized. When enabled, the Page receives standard touch events with raw-input metadata and named CustomEvents for lifecycle and focus changes. When disabled, the page keeps ordinary platform touch handling. Adding or removing event listeners does not change this setting.
+   * Enables exclusive platform touch ownership and platform lifecycle and focus notifications for an Android, iOS, or HarmonyOS Fragment Layer Rendering page. This setting is fixed when the page is initialized. When enabled, the Page receives standard touch events with raw-input metadata and named CustomEvents for lifecycle and focus changes. When disabled, the page keeps ordinary platform touch handling. Adding or removing event listeners does not change this setting.
    *
    * @Android
    * @Harmony
+   * @iOS
    *
    * Since: LynxSDK 4.5
    *
