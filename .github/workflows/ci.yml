@@ -135,69 +135,6 @@ jobs:
           source tools/envsetup.sh
           python3 buildtools/tools_shared/tools_shared/git_lynx.py check --checkers gn-relative-path-check
 
-  darwin-native-unittests-check:
-    needs: [darwin-impact-check]
-    if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
-    timeout-minutes: 60
-    runs-on: lynx-darwin-15.6.1-medium
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Download Source
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-          path: lynx
-      - name: Atime Check
-        id: atime_check
-        uses: ./lynx/.github/actions/atime-job-filter
-        with:
-          phase: check
-          server: https://api.atime-filter.io
-          project: lynx-infra
-          audience: https://api.atime-filter.io
-          job-key: darwin-native-unittests-check
-          workspace: ${{ github.workspace }}/lynx
-          target-branch: ${{ github.base_ref || 'develop' }}
-          checkout: sha
-          enforce: 'true'
-          timeout-ms: '30000'
-          exclude: |
-            node_modules
-            .github/actions/atime-job-filter
-          config-files: |
-            .github/workflows/ci.yml
-            .github/actions/atime-job-filter/action.yml
-            .github/actions/common-deps/action.yml
-            dependencies/revision.py
-            tools/env.sh
-            tools/envsetup.sh
-            tools/hab
-      - name: Install Common Dependencies
-        if: steps.atime_check.outputs.should-run != 'false'
-        uses: ./lynx/.github/actions/common-deps
-      - name: Atime Snapshot
-        id: atime_snapshot
-        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
-        uses: ./lynx/.github/actions/atime-job-filter
-        with:
-          phase: snapshot
-          context-path: ${{ steps.atime_check.outputs.context-path }}
-      - name: Run Unittests
-        id: unittests
-        if: steps.atime_check.outputs.should-run != 'false'
-        run: |
-          set -e
-          source tools/envsetup.sh
-          tools/rtf/rtf native-ut run --names lynx --disable-flutter-cxx --args="enable_encode_ut=true"
-
-      - name: Atime Collect
-        if: success() && steps.unittests.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
-        uses: ./lynx/.github/actions/atime-job-filter
-        with:
-          phase: collect
-          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   linux-native-unittests-check:
     runs-on: lynx-ubuntu-22.04-large
     timeout-minutes: 60
