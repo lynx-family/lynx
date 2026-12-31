@@ -13,11 +13,12 @@
 
 - (void)testQueryReadsGlobalMemoryMonitorAsynchronously {
   XCTestExpectation *expectation = [self expectationWithDescription:@"global memory usage"];
-  __block BOOL callbackCanRunSynchronously = YES;
+  NSThread *callingThread = [NSThread currentThread];
 
   [[LynxMemoryUsageQuery sharedInstance]
       queryLynxGlobalMemoryUsageAsync:^(LynxGlobalMemoryUsageResult *result) {
-        XCTAssertFalse(callbackCanRunSynchronously);
+        // The report thread can invoke the callback before the query returns.
+        XCTAssertNotEqualObjects([NSThread currentThread], callingThread);
         XCTAssertNotNil(result);
         XCTAssertTrue(result.collectionStatus == LynxMemoryCollectionStatusCompleted ||
                       result.collectionStatus == LynxMemoryCollectionStatusError);
@@ -36,7 +37,6 @@
       }
                             timeoutMs:20];
 
-  callbackCanRunSynchronously = NO;
   [self waitForExpectations:@[ expectation ] timeout:1.0];
 }
 
