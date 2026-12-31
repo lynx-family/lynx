@@ -13,7 +13,6 @@
 #include "clay/ui/component/component_constants.h"
 #include "clay/ui/component/keywords.h"
 #include "clay/ui/component/page_view.h"
-#include "clay/ui/resource/image_manager.h"
 
 namespace clay {
 

@@ -13,10 +13,8 @@ ui_resource_sources = [
   "gpu_resource_cache.cc",
   "gpu_resource_cache.h",
   "image_cache.h",
-  "image_manager.cc",
-  "image_manager.h",
-  "image_resource_fetcher.cc",
-  "image_resource_fetcher.h",
+  "image_fetcher.cc",
+  "image_fetcher.h",
 ]
 
 if (is_win || is_mac) {
@@ -30,12 +28,12 @@ if (enable_skity) {
   ui_resource_sources += [
     "asset_manager_font_provider_skity.cc",
     "asset_manager_font_provider_skity.h",
-    "image_fetcher.cc",
-    "image_fetcher.h",
   ]
 } else {
   ui_resource_sources += [
     "asset_manager_font_provider_skia.cc",
     "asset_manager_font_provider_skia.h",
+    "image_manager.cc",
+    "image_manager.h",
   ]
 }

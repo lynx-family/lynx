@@ -83,7 +83,7 @@ class PlaybackTest : public ::testing::Test, public ImageResourceClient {
         std::make_unique<TestCodec>(frames, good_frame), false);
     image = Image::CreateImage("test", nullptr, std::move(source), notifier,
                                runner, runner, false, false);
-    accessor = image->GetAccessor();
+    accessor = image->NewInstance();
     accessor->AddImageResourceClient(this);
   }
   void DrawOnce() { EXPECT_FALSE(image->GetGraphicsImage()); }

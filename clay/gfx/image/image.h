@@ -44,18 +44,21 @@ class Image : public std::enable_shared_from_this<Image> {
       fml::RefPtr<fml::TaskRunner> raster_runner, bool is_svg,
       bool use_texture_backend, bool is_promise = false,
       bool enable_low_quality_image = false, bool is_deferred = false,
-      bool decode_with_priority = false);
+      bool decode_with_priority = false, std::string encoded_cache_key = {});
 
   static std::shared_ptr<Image> CloneImage(std::shared_ptr<Image> image);
 
   ~Image();
 
   const std::string& GetUrl() const { return url_; }
-  const std::string& GetCacheIdentifier() const { return cache_identifier_; }
+  const std::string& GetCacheIdentifier() const {
+    return cache_identifier_.empty() ? url_ : cache_identifier_;
+  }
   void SetCacheIdentifier(const std::string& cache_identifier) {
     cache_identifier_ = cache_identifier;
   }
   void SetRawData(GrDataPtr data);
+  bool HasRawData() const { return raw_data_ != nullptr; }
 
   int GetWidth();
   int GetHeight();
@@ -66,20 +69,8 @@ class Image : public std::enable_shared_from_this<Image> {
   fml::RefPtr<GraphicsImage> TryGetGraphicsImage() const;
   size_t GetGraphicsImageAllocSize() const;
 
-  std::unique_ptr<ImageResource> GetAccessor(bool from_raster = false);
+  std::unique_ptr<ImageResource> NewInstance(bool from_raster = false);
   size_t GetUIAccessorCount() const { return ui_accessors_.size(); }
-
-#if defined(ENABLE_SVG)
-  void SetCacheKeyHash(size_t hash_string) {
-    cache_key_hash_ = std::move(hash_string);
-  }
-  size_t GetCacheKeyHash() const { return cache_key_hash_; }
-
-  void SetContentMD5(std::string md5_string) {
-    content_md5_ = std::move(md5_string);
-  }
-  const std::string& GetContentMD5() const { return content_md5_; }
-#endif
 
   // Support SVG.
   bool IsSVG() const { return is_svg_; }
@@ -131,7 +122,8 @@ class Image : public std::enable_shared_from_this<Image> {
         fml::RefPtr<fml::TaskRunner> ui_runner,
         fml::RefPtr<fml::TaskRunner> raster_runner, bool is_svg,
         bool is_promise, bool enable_low_quality_image,
-        bool use_texture_backend, bool is_deferred, bool decode_with_priority);
+        bool use_texture_backend, bool is_deferred, bool decode_with_priority,
+        std::string encoded_cache_key);
 
   static int NextUniqueId();
 
@@ -175,20 +167,15 @@ class Image : public std::enable_shared_from_this<Image> {
   int64_t current_frame_start_time_ = 0;
   int64_t current_frame_duration_ = 0;
 
+  const std::string& EncodedCacheKey() const {
+    return encoded_cache_key_.empty() ? url_ : encoded_cache_key_;
+  }
   const std::string url_;
+  const std::string encoded_cache_key_;
   GrDataPtr raw_data_;
   // Support SVG.
   const bool is_svg_ = false;
-#if defined(ENABLE_SVG)
-  // For SVG images, this is the MD5 of the SVG content.
-  // This MD5 is primarily used to cache images within ImageCache.
-  std::string content_md5_;
-  // For SVG images, this is the hash of the SVG content or its MD5.
-  // This hash is primarily used to cache images within the ImageCache.
-  size_t cache_key_hash_ = 0;
-#endif
-  // For Data images, this is the MD5 of the Data content. For other images,
-  // this is the trimmed URL.
+  // Only data URIs and inline SVG need a key distinct from the URL.
   std::string cache_identifier_;
   const bool is_promise_ = false;
   std::weak_ptr<Notifier> weak_notifier_;

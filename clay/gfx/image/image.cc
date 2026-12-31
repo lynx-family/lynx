@@ -40,8 +40,9 @@ Image::Image(const std::string& url, GrDataPtr data,
              fml::RefPtr<fml::TaskRunner> raster_runner, bool is_svg,
              bool is_promise, bool enable_low_quality_image,
              bool use_texture_backend, bool is_deferred,
-             bool decode_with_priority)
+             bool decode_with_priority, std::string encoded_cache_key)
     : url_(url),
+      encoded_cache_key_(std::move(encoded_cache_key)),
       raw_data_(data),
       is_svg_(lynx::base::EndsWith(url, ".svg") || is_svg),
       is_promise_(is_promise),
@@ -53,7 +54,7 @@ Image::Image(const std::string& url, GrDataPtr data,
       decode_with_priority_(decode_with_priority),
       image_id_(NextUniqueId()) {
   if (data) {
-    ImageDataCache::GetInstance().CacheImageData(url, data);
+    ImageDataCache::GetInstance().CacheImageData(EncodedCacheKey(), data);
   }
 }
 
@@ -64,7 +65,8 @@ std::shared_ptr<Image> Image::CreateImage(
     fml::RefPtr<fml::TaskRunner> ui_runner,
     fml::RefPtr<fml::TaskRunner> raster_runner, bool is_svg,
     bool use_texture_backend, bool is_promise, bool enable_low_quality_image,
-    bool is_deferred, bool decode_with_priority) {
+    bool is_deferred, bool decode_with_priority,
+    std::string encoded_cache_key) {
   // The resource context is set up in the raster thread. For non-promise
   // images, texture creation also occurs in the raster thread. Therefore, it is
   // sufficient to check the context only when the texture needs to be created.
@@ -80,10 +82,10 @@ std::shared_ptr<Image> Image::CreateImage(
   }
 
   if (!use_texture_backend) decode_with_priority = false;
-  auto image =
-      new Image(url, data, weak_notifier, ui_runner, raster_runner, is_svg,
-                is_promise, enable_low_quality_image, use_texture_backend,
-                is_deferred, decode_with_priority);
+  auto image = new Image(url, data, weak_notifier, ui_runner, raster_runner,
+                         is_svg, is_promise, enable_low_quality_image,
+                         use_texture_backend, is_deferred, decode_with_priority,
+                         std::move(encoded_cache_key));
   std::shared_ptr<Image> ptr(image);
 
   if (!notifier) {
@@ -143,18 +145,18 @@ std::shared_ptr<Image> Image::CloneImage(std::shared_ptr<Image> image) {
   // The descriptor serializes codec access. Each producer owns its cursor.
   std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (image->is_deferred_) lock.emplace(*image->mutex_);
-  return Image::CreateImage(image->url_, image->image_producer_->GetData(),
-                            image->image_producer_->GetDescriptor(),
-                            image->weak_notifier_, image->ui_runner_,
-                            image->raster_runner_, image->is_svg_,
-                            image->use_texture_backend_, image->is_promise_,
-                            image->image_producer_->EnableLowQualityImage(),
-                            image->is_deferred_, image->decode_with_priority_);
+  return Image::CreateImage(
+      image->url_, image->image_producer_->GetData(),
+      image->image_producer_->GetDescriptor(), image->weak_notifier_,
+      image->ui_runner_, image->raster_runner_, image->is_svg_,
+      image->use_texture_backend_, image->is_promise_,
+      image->image_producer_->EnableLowQualityImage(), image->is_deferred_,
+      image->decode_with_priority_, image->encoded_cache_key_);
 }
 
 Image::~Image() {
   if (raw_data_) {
-    ImageDataCache::GetInstance().ReleaseOrArchiveImageData(url_);
+    ImageDataCache::GetInstance().ReleaseOrArchiveImageData(EncodedCacheKey());
   }
 
   std::optional<std::lock_guard<std::recursive_mutex>> lock;
@@ -174,6 +176,7 @@ void Image::SetRawData(GrDataPtr data) {
 
   // Image already has data(the image maybe already created by another
   // Page).
+  if (raw_data_ == data) return;
   if (raw_data_) {
     // Equals with old data, do nothing.
     if (data && DATA_GET_SIZE(raw_data_) == DATA_GET_SIZE(data) &&
@@ -182,14 +185,14 @@ void Image::SetRawData(GrDataPtr data) {
       return;
     } else {
       // Data changed, remove old data.
-      ImageDataCache::GetInstance().RemoveImageDataIfExist(url_);
+      ImageDataCache::GetInstance().RemoveImageDataIfExist(EncodedCacheKey());
     }
   }
 
   raw_data_ = data;
   // Ref new data.
   if (data) {
-    ImageDataCache::GetInstance().CacheImageData(url_, data);
+    ImageDataCache::GetInstance().CacheImageData(EncodedCacheKey(), data);
   }
 
   std::optional<std::lock_guard<std::recursive_mutex>> lock;
@@ -204,7 +207,7 @@ void Image::SetRawData(GrDataPtr data) {
   }
 }
 
-std::unique_ptr<ImageResource> Image::GetAccessor(bool from_raster) {
+std::unique_ptr<ImageResource> Image::NewInstance(bool from_raster) {
   if (!from_raster && !IsSingleFrameImage()) {
     FML_DCHECK(ui_accessors_.empty());
   }

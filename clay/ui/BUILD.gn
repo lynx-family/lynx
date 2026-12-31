@@ -314,6 +314,9 @@ if (enable_unittests) {
       "window/pointer_data_packet_converter_unittests.cc",
     ]
     sources += rebase_path(ui_component_unittests_sources, "", "component")
+    if (!enable_skity && !is_android) {
+      sources += [ "resource/image_fetcher_dispatch_unittests.cc" ]
+    }
     if (!enable_clay_standalone) {
       sources += [ "../shell/common/services/initialize_service.cc" ]
     }

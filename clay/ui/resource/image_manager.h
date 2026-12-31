@@ -5,11 +5,8 @@
 #ifndef CLAY_UI_RESOURCE_IMAGE_MANAGER_H_
 #define CLAY_UI_RESOURCE_IMAGE_MANAGER_H_
 
-#include <map>
 #include <memory>
 #include <string>
-#include <unordered_map>
-#include <unordered_set>
 
 #include "base/include/fml/memory/ref_ptr.h"
 #include "clay/common/task_runners.h"
@@ -19,99 +16,38 @@
 
 namespace clay {
 
-class ImageResourceFetcher;
-class ServiceManager;
+struct ImageFetchOptions;
 
-typedef std::function<void(std::unique_ptr<ImageResource>, bool hit_cache)>
-    ImageResourceCallback;
-typedef std::function<void(std::shared_ptr<Image> image)> ImageCallback;
-
-// On some platforms, multiple engine instances share a single Raster thread,
-// while on others, there are multiple Raster threads. The number of
-// GrDirectContexts and GPUUnrefQueues corresponds one-to-one with the number
-// of Raster threads. When creating an Image, a GrDirectContext and
-// GPUUnrefQueues are required. Therefore, to enhance the reusability of
-// Images, the same Raster thread shares a single ImageManager, allowing for the
-// sharing of cached Images within it.
-class ImageManager : public Image::Notifier,
-                     public std::enable_shared_from_this<ImageManager> {
+// One Skia resource factory per raster queue. The cache owns the active
+// index and retention budget. Images refer back to this notifier weakly.
+class ImageManager final : public ImageCache<Image>, public Image::Notifier {
  public:
   ImageManager(clay::TaskRunners task_runners,
                fml::RefPtr<GPUUnrefQueue> unref_queue);
   ~ImageManager() override;
 
-  void AddAccessor(ImageResourceFetcher* accessor);
-  void RemoveAccessor(ImageResourceFetcher* accessor);
-
-  void ClearCache();
-
-  bool GetImageResource(const std::string& url,
-                        const std::string& cache_identifier,
-                        const ImageResourceCallback& callback,
-                        bool use_texture_backend, bool is_deferred,
-                        bool decode_with_priority,
-                        bool enable_low_quality_image, bool is_promise,
-                        bool is_svg);
-
-  void GetImageResource(const std::string& url,
-                        const std::string& cache_identifier,
-                        const ImageResourceCallback& callback,
-                        const uint8_t* source, const int len,
-                        bool use_texture_backend, bool is_deferred,
-                        bool decode_with_priority,
-                        bool enable_low_quality_image);
-
-  std::unique_ptr<ImageResource> GetImageResourceFromCache(
-      const std::string& cache_identifier);
-
-  bool UpdateCachedImageData(const std::string& cache_identifier,
-                             GrDataPtr data);
-
-#if defined(ENABLE_SVG)
-  std::unique_ptr<ImageResource> GetImageResourceFromSVGContent(
-      const std::string& source, bool use_texture_backend, bool is_deferred,
-      bool decode_with_priority);
-#endif
+  void ReleaseFetcher();
 
   std::shared_ptr<Image> CreateAndCacheImage(
       const std::string& url, const std::string& cache_identifier,
-      GrDataPtr data, bool is_svg, bool use_texture_backend, bool is_promise,
-      bool enable_low_quality_image, bool is_deferred,
-      bool decode_with_priority);
+      GrDataPtr data, const ImageFetchOptions& options);
+  ImageHandle FindCachedResource(const std::string& url,
+                                 const std::string& cache_identifier,
+                                 const ImageFetchOptions& options);
 
-  std::unique_ptr<ImageResource> CreateImageResourceFromCachedData(
-      const std::string& url, const std::string& cache_identifier, bool is_svg,
-      bool use_texture_backend, bool is_promise, bool enable_low_quality_image,
-      bool is_deferred, bool decode_with_priority);
-
-  // impelementation of Image::Notifier
-  void ImageHasNoAccessor(const Image* image) override;
+  // Image::Notifier
+  void ImageHasNoAccessor(const Image* image) override { Release(image); }
   fml::RefPtr<GPUUnrefQueue> GetUnrefQueue() override { return unref_queue_; }
 
-  static std::shared_ptr<ImageManager> GetOrCreateImageManager(
+  static std::shared_ptr<ImageManager> AcquireForFetcher(
       clay::TaskRunners task_runners, fml::RefPtr<GPUUnrefQueue> unref_queue);
 
  private:
-  std::unique_ptr<ImageResource> GetImageResourceFromCache(
-      size_t key_hash, const std::string& cache_identifier);
-  void MoveToInactiveCacheIfNeeded(size_t key_hash,
-                                   const std::string& identifier,
-                                   const Image* image);
-
-  void PerformRemoval();
-
   clay::TaskRunners task_runners_;
   fml::RefPtr<GPUUnrefQueue> unref_queue_;
 
-  // Contains ImageResourceFetcher which are currently referencing
-  // ImageManager. After all ImageResourceFetcher are removed, ImageManager
-  // will be destroyed.
-  std::unordered_set<ImageResourceFetcher*> accessors_;
-
-  // Contains images which are being used by rendering.
-  std::multimap<std::string, std::shared_ptr<Image>> active_image_map_;
-  // Contains images which are not being used by rendering.
-  std::shared_ptr<ImageCache<Image>> inactive_image_cache_;
+  // Only fetchers keep the raster queue registered. Images may outlive them.
+  size_t fetchers_ = 0;
 };
 
 }  // namespace clay
