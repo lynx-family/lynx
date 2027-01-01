@@ -64,6 +64,12 @@ public class TextRendererKey {
     this.mEnableTextBoringLayout = enableTextBoringLayout;
   }
 
+  TextRendererKey(TextRendererKey key, CharSequence text) {
+    this(text, key.getAttributes(), key.widthMode, key.heightMode, key.width, key.height,
+        key.wordBreakStrategy, key.enableTailColorConvert, key.mEnabledTextRefactor,
+        key.mEnableTextBoringLayout);
+  }
+
   public TextAttributes getAttributes() {
     return mBaseKey.mAttributes;
   }

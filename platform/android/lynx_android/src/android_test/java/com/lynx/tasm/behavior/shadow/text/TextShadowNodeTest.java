@@ -69,6 +69,36 @@ public class TextShadowNodeTest {
   }
 
   @Test
+  public void testRepeatedMeasureKeepsWideLayoutAfterAutoSize() {
+    TextAttributes style = textShadowNode.getTextAttributes();
+    style.mFontSize = 24;
+    style.mMaxLineCount = 1;
+    style.mTextOverflow = StyleConstants.TEXTOVERFLOW_ELLIPSIS;
+    style.setAutoFontSize(true, 12, 24, 4);
+    InlineTextShadowNode inline = new InlineTextShadowNode();
+    inline.setContext(textShadowNode.getContext());
+    inline.getTextAttributes().mFontSize = 24;
+    inline.addChildAt(rawText("some inline text to shrink"), 0);
+    textShadowNode.addChildAt(inline, 0);
+    textShadowNode.onLayoutBefore();
+
+    LayoutNode node = mock(LayoutNode.class);
+    textShadowNode.measure(node, 1000, MeasureMode.EXACTLY, 0, MeasureMode.UNDEFINED);
+    TextRenderer wide = textShadowNode.getTextRenderer();
+    Spanned original = (Spanned) wide.getTextLayout().getText();
+    Assert.assertEquals(1, original.getSpans(0, original.length(), AbsoluteSizeSpan.class).length);
+    textShadowNode.measure(node, 35, MeasureMode.EXACTLY, 0, MeasureMode.UNDEFINED);
+    Layout narrow = textShadowNode.getTextRenderer().getTextLayout();
+    Assert.assertEquals(12f, narrow.getPaint().getTextSize(), 0f);
+    Assert.assertEquals(1, narrow.getLineCount());
+    Assert.assertTrue(narrow.getEllipsisCount(0) > 0);
+    Assert.assertEquals(1, original.getSpans(0, original.length(), AbsoluteSizeSpan.class).length);
+    textShadowNode.measure(node, 1000, MeasureMode.EXACTLY, 0, MeasureMode.UNDEFINED);
+    Assert.assertSame(wide, textShadowNode.getTextRenderer());
+    Assert.assertEquals(0, wide.getTextLayout().getEllipsisCount(0));
+  }
+
+  @Test
   public void testSpaceCollapseDefaultsToDisabled() {
     String original = "one  \t\r\ntwo";
     textShadowNode.addChildAt(rawText(original), 0);
