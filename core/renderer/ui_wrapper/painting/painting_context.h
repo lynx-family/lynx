@@ -33,6 +33,7 @@ namespace lynx {
 namespace tasm {
 
 class LayoutNode;
+class LynxEnvConfig;
 
 class PaintingContext {
  public:
@@ -137,6 +138,8 @@ class PaintingContext {
   void OnNodeReload(int tag);
   void UpdateNodeReadyPatching();
   void UpdateNodeReloadPatching();
+
+  void OnFragmentLayoutChanged(int32_t sign);
 
   inline void UpdateLayoutPatching() { platform_impl_->UpdateLayoutPatching(); }
 
@@ -246,7 +249,7 @@ class PaintingContext {
   void UpdateEventInfo(bool has_touch_pseudo);
   void SetTapSlop(const std::string& tap_slop);
   void SetRawInputEnabled(bool enabled);
-  void SetEventScreenWidth(float screen_width);
+  void SetEventScreenMetrics(const LynxEnvConfig& config);
   void SetPositionEventConfig(int observer_frame_rate);
   void SetEventThroughConfig(bool enable_event_through,
                              bool enable_event_through_inherit_from_page);
@@ -329,6 +332,7 @@ class PaintingContext {
   std::vector<int> patching_node_ready_ids_{};
   std::vector<int> patching_node_remove_ids_{};
   std::vector<int> patching_node_reload_ids_{};
+  std::vector<int32_t> pending_fragment_layout_changes_;
 
   bool enable_external_memory_report_{true};
 

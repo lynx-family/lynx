@@ -1287,15 +1287,20 @@ void Element::SetEventHandler(const base::String& name, EventHandler* handler) {
     has_event_listener_ = true;
   }
   if (EnableFragmentLayerRender()) {
-    if (auto fragment = fragment_impl();
-        fragment && !handler->IsGlobalBindEvent()) {
-      auto event_name = PlatformEventNameFromString(name.str());
-      if (event_name != PlatformEventName::kUnknown) {
+    if (auto* fragment = fragment_impl()) {
+      const auto event_name = PlatformEventNameFromString(name.str());
+      if (event_name == PlatformEventName::kLayoutChange) {
+        // The native frame component also reports intrinsic content size.
+        if (!GetTag().IsEquals("frame")) {
+          fragment->AddEventName(event_name);
+          return;
+        }
+      } else if (!handler->IsGlobalBindEvent()) {
         fragment->AddEventName(event_name);
-      }
-      if (event_name == PlatformEventName::kPositionChange) {
-        // The native observer owns this event; keep platform observers unbound.
-        return;
+        if (event_name == PlatformEventName::kPositionChange) {
+          // The shared observer handles positionchange for fragments.
+          return;
+        }
       }
     }
   }

@@ -17,6 +17,7 @@
 #include "core/public/lynx_resource_loader.h"
 #include "core/public/vsync_monitor_platform_impl.h"
 #include "core/renderer/events/closure_event_listener.h"
+#include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 #include "core/runtime/js/jsi/jsi.h"
 #include "core/runtime/js/runtime_constant.h"
 #include "core/services/event_report/event_tracker_platform_impl.h"
@@ -533,6 +534,35 @@ TEST_F(LynxViewTest, ResetPreservesEmbeddedMode) {
   renderer.Reset();
   EXPECT_EQ(renderer.shell()->GetPageOptions().GetEmbeddedMode(),
             lynx::tasm::EMBEDDED_MODE_ALL);
+}
+
+TEST_F(LynxViewTest, BindsNativePaintingRefToEachEngine) {
+  struct NativeRef : lynx::tasm::NativePaintingCtxPlatformRef {
+    NativeRef() : NativePaintingCtxPlatformRef(nullptr) {}
+    using NativePaintingCtxPlatformRef::engine_actor_;
+  };
+  lynx::pub::LynxView::Builder builder;
+  lynx::embedder::TestLynxUIRenderer ui_renderer(builder.Impl());
+  InspectableTemplateRenderer::Settings settings;
+  settings.screen_size = {320, 480};
+  settings.viewport_size = {320, 480};
+  settings.device_pixel_ratio = 3.f;
+  settings.enable_js = false;
+  settings.embedded_mode = lynx::tasm::EMBEDDED_MODE_ALL;
+  InspectableTemplateRenderer renderer(settings, ui_renderer.GetUIDelegate(),
+                                       nullptr, nullptr);
+  auto ref = std::make_shared<NativeRef>();
+  ui_renderer.painting_state()->platform_ref = ref;
+  renderer.Initialize();
+  EXPECT_EQ(ref->engine_actor_, renderer.shell()->GetEngineActor());
+  EXPECT_FLOAT_EQ(ref->GetEventTargetHelper()->GetPhysicalPixelsPerLayoutUnit(),
+                  3.f);
+
+  auto next_ref = std::make_shared<NativeRef>();
+  ui_renderer.painting_state()->platform_ref = next_ref;
+  renderer.Reset();
+  EXPECT_EQ(next_ref->engine_actor_, renderer.shell()->GetEngineActor());
+  EXPECT_NE(next_ref->engine_actor_, ref->engine_actor_);
 }
 
 TEST_F(LynxViewTest, ResetReevaluatesPreloadScripts) {
