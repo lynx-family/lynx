@@ -36,6 +36,7 @@ class ParagraphBuilderTTText : public ParagraphBuilder {
   void AddText(const char* text, size_t len);
 
  private:
+  friend struct ParagraphTTTextTestPeer;
   textra_line_style_t ToTTLineType(TextDecorationStyle decoration_style);
   std::unique_ptr<textra_style_t,
                   std::integral_constant<decltype(&textra_style_destroy),

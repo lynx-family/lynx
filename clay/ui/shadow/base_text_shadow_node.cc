@@ -76,6 +76,10 @@ void BaseTextShadowNode::SetAttribute(const char* attr_c,
     SetFontVariations(value);
     return;
   }
+  if (std::strcmp(attr_c, "font-feature-settings") == 0) {
+    SetFontFeatures(value);
+    return;
+  }
   if (std::strcmp(attr_c, "font-optical-sizing") == 0) {
     SetFontOpticalSizing(value);
     return;
@@ -380,6 +384,36 @@ void BaseTextShadowNode::SetFontVariations(const clay::Value& value) {
     return;
   }
   text_style_->font_variations = std::move(variations);
+  MarkDirty();
+}
+
+void BaseTextShadowNode::SetFontFeatures(const clay::Value& value) {
+  EnsureDefaultStyle();
+  std::shared_ptr<FontFeatureSettings> features;
+  if (!utils::IsNullOrInvalid(value) && value.IsArray()) {
+    features = std::make_shared<FontFeatureSettings>();
+    const auto& array = utils::GetArray(value);
+    for (size_t i = 0; i + 1 < array.size(); i += 2) {
+      std::string tag;
+      double feature_value = 0.0;
+      if (utils::TryGetString(array[i], tag) && tag.size() == 4 &&
+          utils::TryGetNum(array[i + 1], feature_value) &&
+          std::isfinite(feature_value) && feature_value >= 0.0 &&
+          feature_value <=
+              static_cast<double>(std::numeric_limits<int>::max())) {
+        const int int_value = static_cast<int>(feature_value);
+        if (static_cast<double>(int_value) == feature_value) {
+          features->insert_or_assign(std::move(tag), int_value);
+        }
+      }
+    }
+  }
+  if ((!text_style_->font_features && !features) ||
+      (text_style_->font_features && features &&
+       *text_style_->font_features == *features)) {
+    return;
+  }
+  text_style_->font_features = std::move(features);
   MarkDirty();
 }
 

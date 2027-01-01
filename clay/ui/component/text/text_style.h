@@ -85,6 +85,7 @@ enum class WhiteSpace {
 };
 
 using FontVariationSettings = std::map<std::string, float>;
+using FontFeatureSettings = std::map<std::string, int>;
 
 struct TextDecoration {
   // Support bit combination of TextDecorationLine
@@ -115,6 +116,7 @@ struct TextStyle {
   std::optional<FontWeight> font_weight;
   std::optional<FontStyle> font_style;
   std::shared_ptr<const FontVariationSettings> font_variations;
+  std::shared_ptr<const FontFeatureSettings> font_features;
   std::optional<bool> font_optical_sizing;
   std::optional<Color> text_color;
   std::optional<Color> background_color;

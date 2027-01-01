@@ -51,6 +51,7 @@ class BaseTextShadowNode : public ShadowNode {
   void SetFontWeight(FontWeight font_weight);
   void SetFontStyle(FontStyle font_style);
   void SetFontVariations(const clay::Value& value);
+  void SetFontFeatures(const clay::Value& value);
   void SetFontOpticalSizing(const clay::Value& value);
   void SetTextColor(const Color& text_color);
   void SetTextBackgroundColor(const Color& color);
