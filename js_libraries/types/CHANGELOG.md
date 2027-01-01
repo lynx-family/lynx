@@ -2,6 +2,7 @@
 
 ## 4.7.0
 
+- Clarify that `ResponseHandler.then()` may invoke its callback before returning when the `fetchBundle()` response is already available.
 - Add `experimental-enable-parallel-render` to `<frame>` on Android to run child engines in parallel and group their first UI flush. It defaults to `false`.
 - Add the optional `enable-circular-layout` boolean to `<list>`. It defaults to `false` and lets single-column C++ lists wrap item indices in both directions when sticky positioning is disabled and all items are recyclable.
 - Allow `whiteSpace: 'collapse'` on `<text>` to collapse consecutive ASCII whitespace on Android and iOS.
