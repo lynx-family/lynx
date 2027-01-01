@@ -80,6 +80,7 @@ class CSSFragmentDecorator : public CSSFragment {
                            void* cb_data) override;
   void ForEachUnresolvedFontFaceMap(ForEachFontFaceMapVisitor visitor,
                                     void* cb_data) override;
+  css::StyleNode* SelectorScopeHost() const override;
   void ForEachRuleSet(ForEachRuleSetVisitor visitor, void* cb_data) override;
 
   std::shared_ptr<const css::CascadeLayerMap> GetCascadeLayerMap() override;

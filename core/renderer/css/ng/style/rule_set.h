@@ -133,13 +133,17 @@ class RuleSet {
                  const base::String* previous = nullptr)
         : kind(kind), names{key, previous} {}
     HostMutation(const tasm::ClassList& previous, const tasm::ClassList& next)
-        : kind(kClassList), classes{&previous, &next} {}
+        : HostMutation(previous, &next) {}
+    explicit HostMutation(const tasm::ClassList& previous)
+        : HostMutation(previous, nullptr) {}
     explicit HostMutation(tasm::PseudoState states)
         : kind(kPseudo), states(states) {}
 
     bool Matches(const LynxCSSSelector&) const;
 
    private:
+    HostMutation(const tasm::ClassList& previous, const tasm::ClassList* next)
+        : kind(kClassList), classes{&previous, next} {}
     Kind kind;
     union {
       struct {
