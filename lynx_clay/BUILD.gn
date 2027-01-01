@@ -33,8 +33,7 @@ if (is_win || is_linux) {
   }
 }
 
-# Core-side adapter. The split mobile bridge must not pull Core painting
-# objects into the Clay library. The host supplies Clay through public APIs.
+# Lynx owns this adapter and its Core painting dependencies.
 lynx_core_source_set("native_painting") {
   sources = [
     "../clay/lynx_adaptor/recorded_page_clay.h",
@@ -47,6 +46,7 @@ lynx_core_source_set("native_painting") {
     "../core/public",
     "../core/renderer/ui_wrapper/painting",
   ]
+  deps = [ "../gfx/display_list" ]
 }
 
 if (enable_unittests) {

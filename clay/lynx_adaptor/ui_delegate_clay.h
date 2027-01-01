@@ -40,6 +40,9 @@ class UIDelegateClay : public UIDelegate {
           vsync_monitor_platform_impl = nullptr);
   ~UIDelegateClay() override;
 
+  void SetFragmentLayerRenderEnabled(bool enabled) {
+    fragment_layer_render_enabled_ = enabled;
+  }
   std::unique_ptr<PaintingCtxPlatformImpl> CreatePaintingContext() override;
   std::unique_ptr<LayoutCtxPlatformImpl> CreateLayoutContext() override;
   std::unique_ptr<PropBundleCreator> CreatePropBundleCreator() override;
@@ -127,6 +130,7 @@ class UIDelegateClay : public UIDelegate {
   LayoutContextClay* layout_context_ = nullptr;
   std::shared_ptr<PerfControllerClay> perf_controller_;
   std::optional<bool> platform_enable_fluency_monitor_;
+  bool fragment_layer_render_enabled_ = false;
 };
 
 }  // namespace tasm

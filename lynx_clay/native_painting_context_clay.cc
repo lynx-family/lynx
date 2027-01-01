@@ -16,6 +16,7 @@
 #include "core/renderer/ui_wrapper/painting/native_painting_context.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
+#include "gfx/public/display_list_reader.h"
 #include "lynx_clay/platform_renderer_clay.h"
 
 namespace lynx::tasm {
@@ -234,10 +235,6 @@ class NativePaintingContextClay final : public PaintingCtxPlatformImpl,
   }
 
   NativePaintingContext* CastToNativeCtx() override { return this; }
-  std::unique_ptr<DisplayListRecorder> CreateDisplayListRecorder()
-      const override {
-    return ref_->page_context().CreateRecorder();
-  }
   const gfx::PathImplFactory& GetPathImplFactory() const override {
     return paths_;
   }
@@ -335,6 +332,22 @@ class NativePaintingContextClay final : public PaintingCtxPlatformImpl,
     clay_->UpdateTextBundle(id, bundle);
   }
   void DestroyTextBundle(int id) override { clay_->DestroyTextBundle(id); }
+
+  // The Box path does not supply a text layout backend yet.
+  LayoutResult MeasureText(Element* element, float width, int width_mode,
+                           float height, int height_mode) override {
+    if (!text_layout_impl_) {
+      return {};
+    }
+    return PaintingCtxPlatformImpl::MeasureText(element, width, width_mode,
+                                                height, height_mode);
+  }
+  void AlignText(Element* element) override {
+    if (text_layout_impl_) {
+      PaintingCtxPlatformImpl::AlignText(element);
+    }
+  }
+
   fml::RefPtr<PaintImage> CreateImage(int, base::String, const ImagePaintInfo&,
                                       float, float, int32_t, bool) override {
     // There is no Clay image resource backend for Fragment pages yet.
@@ -425,13 +438,31 @@ class NativePaintingContextClay final : public PaintingCtxPlatformImpl,
     return generation;
   }
 
+  void RecordContent(DisplayList& list) {
+    // Property-only updates keep the previous recording. Hidden subtrees
+    // still carry Begin/End so they replace the previous content.
+    if (list.GetContentItemsSize() == 0) {
+      return;
+    }
+    auto recorder = ref_->page_context().CreateRecorder();
+    for (DisplayListReader reader(list); reader.HasNext();) {
+      recorder->Record(reader.Next());
+    }
+    recorder->Finish(list.RootNeedClipBounds());
+    list.SetRecorder(std::move(recorder));
+  }
+
   void EnqueueDisplayList(int id, DisplayList list) override {
+    RecordContent(list);
     queue_->EnqueueRenderer([id, list = std::move(list)](auto& ref) mutable {
       ref.UpdateDisplayList(id, std::move(list));
       ref.FlushViews();
     });
   }
   void EnqueueDisplayLists(DisplayListUpdateBatch batch) override {
+    for (auto& update : batch) {
+      RecordContent(update.display_list);
+    }
     queue_->EnqueueRenderer([batch = std::move(batch)](auto& ref) mutable {
       ref.UpdateDisplayLists(std::move(batch));
       ref.FlushViews();

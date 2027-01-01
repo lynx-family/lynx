@@ -82,8 +82,11 @@ class PaintingContextClayRef : public PaintingCtxPlatformRef {
 class PaintingContextClay : public PaintingCtxPlatformImpl,
                             public clay::UIComponentDelegate {
  public:
-  explicit PaintingContextClay(clay::ViewContext* view_context);
+  explicit PaintingContextClay(clay::ViewContext* view_context,
+                               bool fragment_layer_render_enabled = false);
   ~PaintingContextClay() override;
+
+  std::shared_ptr<RecordedPageContext> CreateRecordedPageContext() override;
 
   void SetUIOperationQueue(
       const std::shared_ptr<shell::UIOperationQueueInterface>& queue) override {
@@ -184,6 +187,7 @@ class PaintingContextClay : public PaintingCtxPlatformImpl,
   std::list<int32_t> GetAncestorElements(int32_t tag) override;
 
   clay::ViewContext* view_context_ = nullptr;
+  const bool fragment_layer_render_enabled_;
   std::shared_ptr<shell::LynxEngineProxy> engine_proxy_ = nullptr;
   std::shared_ptr<shell::LynxRuntimeProxy> runtime_proxy_ = nullptr;
 
