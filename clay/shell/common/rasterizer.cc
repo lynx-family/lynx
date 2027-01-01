@@ -19,6 +19,7 @@
 #include "base/include/fml/make_copyable.h"
 #include "base/include/fml/time/time_delta.h"
 #include "base/include/fml/time/time_point.h"
+#include "base/trace/native/trace_event.h"
 #include "clay/common/graphics/persistent_cache.h"
 #include "clay/common/service/service_manager.h"
 #include "clay/common/trail_settings.h"
@@ -39,6 +40,7 @@
 #include "clay/ui/common/frame_timing_collector.h"
 #include "clay/ui/common/isolate.h"
 #include "clay/ui/resource/gpu_resource_cache.h"
+#include "core/base/trace/trace_event_def.h"
 
 namespace clay {
 
@@ -751,6 +753,7 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
         frame_timings_recorder->RecordFrameTime(
             FrameTimingKey::kSubmitFrameStart);
       }
+      bool submitted = false;
       if (use_display_compositor) {
 #if ENABLE_CLAY_INSPECTOR
         const bool scene = !!compositor_state->GetDisplayScene();
@@ -780,9 +783,10 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
                                                               : "Snapshot";
         ++compositing_frame_.display_sequence;
 #endif
+        submitted = true;
       } else {
         if (draw_directly) display_compositor_->Clear();
-        const bool submitted = compositor_service_->SubmitFrame(
+        submitted = compositor_service_->SubmitFrame(
             draw_surface->GetContextPtr(), std::move(frame),
             std::move(compositor_state));
         if (draw_directly && !submitted) {
@@ -819,6 +823,13 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
         pending_display_image_.reset();
       }
 #endif
+      if (submitted && !has_traced_first_successful_submit_) {
+        has_traced_first_successful_submit_ = true;
+        TRACE_EVENT_INSTANT(
+            "clay", CLAY_STARTUP_FIRST_FRAME_SUBMITTED, "frame_number",
+            frame_timings_recorder ? frame_timings_recorder->GetFrameNumber()
+                                   : 0);
+      }
       if (frame_timings_recorder) {
         frame_timings_recorder->RecordFrameTime(
             FrameTimingKey::kSubmitFrameEnd);
