@@ -5,7 +5,7 @@
 #import <Lynx/LynxBaseGestureHandler.h>
 #import <Lynx/LynxGlobalObserver.h>
 #import <Lynx/LynxPropsProcessor.h>
-#import <Lynx/LynxRenderer+Internal.h>
+#import <Lynx/LynxRenderer+Layout.h>
 #import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxUIContext+Internal.h>
 #import <Lynx/LynxUIMethodProcessor.h>

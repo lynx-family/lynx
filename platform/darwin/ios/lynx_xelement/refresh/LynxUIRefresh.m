@@ -3,7 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 #import <Lynx/LynxPropsProcessor.h>
-#import <Lynx/LynxRenderer+Internal.h>
+#import <Lynx/LynxRenderer+Layout.h>
 #import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxUICollection.h>
 #import <Lynx/LynxUIMethodProcessor.h>
