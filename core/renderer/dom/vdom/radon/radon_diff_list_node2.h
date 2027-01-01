@@ -73,7 +73,6 @@ class RadonDiffListNode2 : public RadonListBase {
   void TransmitDispatchOptionFromListNodeToListComponent(
       const DispatchOption& option);
   std::optional<bool> disable_platform_implementation_;
-  std::optional<bool> enable_decoupled_list_;
 };
 
 }  // namespace tasm

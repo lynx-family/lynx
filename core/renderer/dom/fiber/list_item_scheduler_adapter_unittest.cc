@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/base/threading/vsync_monitor.h"
+#include "core/list/decoupled_list_types.h"
 #include "core/renderer/css/css_color.h"
 #include "core/renderer/css/css_decoder.h"
 #include "core/renderer/css/css_value.h"
@@ -25,9 +26,6 @@
 #include "core/renderer/dom/fiber/wrapper_element.h"
 #include "core/renderer/dom/layout_bundle.h"
 #include "core/renderer/dom/testing/fiber_mock_painting_context.h"
-#include "core/renderer/ui_component/list/batch_list_adapter.h"
-#include "core/renderer/ui_component/list/list_container_impl.h"
-#include "core/renderer/ui_component/list/list_types.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "third_party/googletest/googlemock/include/gmock/gmock.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
@@ -159,7 +157,8 @@ TEST_P(ListItemSchedulerAdapterTest, ListItemResolveSubtreePropertyTest) {
       std::make_unique<CSSFragmentDecorator>(indexFragment.get());
 
   auto list = CreateListElement();
-  list->SetAttribute(list::kExperimentalBatchRenderStrategy, lepus::Value(3));
+  list->SetAttribute(list::kPropExperimentalBatchRenderStrategy,
+                     lepus::Value(3));
   page->InsertNode(list);
 
   auto options = std::make_shared<PipelineOptions>();
@@ -264,7 +263,8 @@ TEST_P(ListItemSchedulerAdapterTest, RecordingRenderRootComponentElementTest) {
 
   auto list = CreateListElement();
 
-  list->SetAttribute(list::kExperimentalBatchRenderStrategy, lepus::Value(3));
+  list->SetAttribute(list::kPropExperimentalBatchRenderStrategy,
+                     lepus::Value(3));
   page->InsertNode(list);
 
   auto options = std::make_shared<PipelineOptions>();
@@ -497,7 +497,8 @@ TEST_P(ListItemSchedulerAdapterTest,
   auto page = manager->CreateFiberPage("page", 10);
   auto list = CreateListElement();
 
-  list->SetAttribute(list::kExperimentalBatchRenderStrategy, lepus::Value(3));
+  list->SetAttribute(list::kPropExperimentalBatchRenderStrategy,
+                     lepus::Value(3));
   list->PrepareForCreateOrUpdate();
 
   EXPECT_EQ(list::BatchRenderStrategy::kBatchRender,
@@ -519,7 +520,8 @@ TEST_P(ListItemSchedulerAdapterTest,
 
   auto page = manager->CreateFiberPage("page", 10);
   auto list = CreateListElement();
-  list->SetAttribute(list::kExperimentalBatchRenderStrategy, lepus::Value(3));
+  list->SetAttribute(list::kPropExperimentalBatchRenderStrategy,
+                     lepus::Value(3));
   page->InsertNode(list);
   auto options = std::make_shared<PipelineOptions>();
   manager->OnPatchFinish(options);
@@ -543,7 +545,7 @@ TEST_P(ListItemSchedulerAdapterTest, TestListBatchRenderStrategyIllegalValue) {
   auto page = manager->CreateFiberPage("page", 10);
   auto list = CreateListElement();
 
-  list->SetAttributeInternal(list::kExperimentalBatchRenderStrategy,
+  list->SetAttributeInternal(list::kPropExperimentalBatchRenderStrategy,
                              lepus::Value(-2));
   EXPECT_TRUE(list->batch_render_strategy_ ==
               list::BatchRenderStrategy::kBatchRender);
@@ -562,25 +564,29 @@ TEST_P(ListItemSchedulerAdapterTest, TestListBatchRenderStrategyIllegalValue1) {
 
   list->batch_render_strategy_flushed_ = false;
   auto& updated_attr_map = const_cast<AttrUMap&>(list->updated_attr_map());
-  updated_attr_map[list::kExperimentalBatchRenderStrategy] = lepus::Value(0);
+  updated_attr_map[list::kPropExperimentalBatchRenderStrategy] =
+      lepus::Value(0);
   list->PrepareForCreateOrUpdate();
   EXPECT_TRUE(list->batch_render_strategy_ ==
               list::BatchRenderStrategy::kDefault);
 
   list->batch_render_strategy_flushed_ = false;
-  updated_attr_map[list::kExperimentalBatchRenderStrategy] = lepus::Value(1);
+  updated_attr_map[list::kPropExperimentalBatchRenderStrategy] =
+      lepus::Value(1);
   list->PrepareForCreateOrUpdate();
   EXPECT_TRUE(list->batch_render_strategy_ ==
               list::BatchRenderStrategy::kBatchRender);
 
   list->batch_render_strategy_flushed_ = false;
-  updated_attr_map[list::kExperimentalBatchRenderStrategy] = lepus::Value(2);
+  updated_attr_map[list::kPropExperimentalBatchRenderStrategy] =
+      lepus::Value(2);
   list->PrepareForCreateOrUpdate();
   EXPECT_TRUE(list->batch_render_strategy_ ==
               list::BatchRenderStrategy::kAsyncResolveProperty);
 
   list->batch_render_strategy_flushed_ = false;
-  updated_attr_map[list::kExperimentalBatchRenderStrategy] = lepus::Value(3);
+  updated_attr_map[list::kPropExperimentalBatchRenderStrategy] =
+      lepus::Value(3);
   list->PrepareForCreateOrUpdate();
   EXPECT_TRUE(list->batch_render_strategy_ ==
               list::BatchRenderStrategy::kAsyncResolvePropertyAndElementTree);
@@ -597,7 +603,7 @@ TEST_P(ListItemSchedulerAdapterTest, TestListBatchRenderStrategyIllegalValue2) {
   auto page = manager->CreateFiberPage("page", 10);
   auto list = CreateListElement();
 
-  list->SetAttributeInternal(list::kExperimentalBatchRenderStrategy,
+  list->SetAttributeInternal(list::kPropExperimentalBatchRenderStrategy,
                              lepus::Value(4));
   EXPECT_TRUE(list->batch_render_strategy_ ==
               list::BatchRenderStrategy::kBatchRender);
@@ -616,7 +622,7 @@ TEST_P(ListItemSchedulerAdapterTest, TestListBatchRenderStrategyIllegalValue3) {
   auto page = manager->CreateFiberPage("page", 10);
   auto list = CreateListElement();
 
-  list->SetAttributeInternal(list::kExperimentalBatchRenderStrategy,
+  list->SetAttributeInternal(list::kPropExperimentalBatchRenderStrategy,
                              lepus::Value(4));
   EXPECT_TRUE(list->batch_render_strategy_ ==
               list::BatchRenderStrategy::kBatchRender);

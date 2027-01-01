@@ -9,6 +9,7 @@
 #include "base/include/value/base_string.h"
 #include "core/base/threading/vsync_monitor.h"
 #include "core/list/decoupled_list_container_factory.h"
+#include "core/list/decoupled_list_types.h"
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/list_element.h"
 #include "core/renderer/dom/fragment/fragment.h"
@@ -410,7 +411,7 @@ void ListMediator::ReportListItemLifecycleStatistic(
         [option = option, item_key, id_selector](report::MoveOnlyEvent& event) {
           event.SetName(list::kListItemLifecycleStatistic);
           event.SetProps(list::kListIdSelector, id_selector);
-          event.SetProps(list::kItemKey, item_key);
+          event.SetProps(list::kFiberDataItemKey, item_key);
           if (option->list_item_life_option_.update_duration() > 0.) {
             event.SetProps(list::kListItemUpdateDuration,
                            option->list_item_life_option_.update_duration());

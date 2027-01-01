@@ -5,8 +5,14 @@
 import("../../testing/test.gni")
 import("../Lynx.gni")
 
+# Shared List types for consumers that do not need the container implementation.
+lynx_core_source_set("list_container_public") {
+  sources = [ "decoupled_list_types.h" ]
+  public = sources
+  public_deps = [ "../../base/src:base_log_headers" ]
+}
+
 list_container_base_shared_sources = [
-  "decoupled_list_types.h",
   "list_container_delegate.h",
   "list_element_delegate.h",
   "list_item_element_delegate.h",
@@ -45,7 +51,6 @@ if (disable_list_platform_implementation) {
     "decoupled_list_layout_manager.h",
     "decoupled_list_orientation_helper.cc",
     "decoupled_list_orientation_helper.h",
-    "decoupled_list_types.h",
     "decoupled_staggered_grid_layout_manager.cc",
     "decoupled_staggered_grid_layout_manager.h",
     "list_animation_manager.cc",
@@ -65,6 +70,7 @@ if (disable_list_platform_implementation) {
 lynx_core_source_set("list_container_base") {
   sources = list_container_base_shared_sources
   public_deps = [
+    ":list_container_public",
     "../build:build",
     "../renderer/trace:renderer_trace",
   ]

@@ -20,8 +20,8 @@
 #include "core/base/harmony/harmony_trace_event_def.h"
 #include "core/base/threading/vsync_monitor.h"
 #include "core/build/gen/lynx_sub_error_code.h"
+#include "core/list/decoupled_list_types.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
-#include "core/renderer/ui_component/list/list_types.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_owner.h"
@@ -142,33 +142,35 @@ void UIList::GenerateStickyItemKeySet(
 void UIList::OnPropUpdate(const std::string& name, const lepus::Value& value) {
   if (name == list::kListContainerInfo) {
     UpdateListContainerInfo(value);
-  } else if (name == list::kListVerticalOrientation && value.IsBool()) {
+  } else if (name == list::kPropVerticalOrientation && value.IsBool()) {
     // TODO: @deprecated vertical-orientation
     SetHorizontal(!value.Bool());
-  } else if (name == list::kExperimentalRecycleStickyItem && value.IsBool()) {
+  } else if (name == list::kPropExperimentalRecycleStickyItem &&
+             value.IsBool()) {
     enable_recycle_sticky_item_ = value.Bool();
-  } else if (name == list::kSticky && value.IsBool()) {
+  } else if (name == list::kPropSticky && value.IsBool()) {
     enable_list_sticky_ = value.Bool();
-  } else if (name == list::kStickyOffset && value.IsNumber()) {
+  } else if (name == list::kPropStickyOffset && value.IsNumber()) {
     sticky_offset_ = value.Number();
-  } else if (name == list::kExperimentalBatchRenderStrategy &&
+  } else if (name == list::kPropExperimentalBatchRenderStrategy &&
              value.IsNumber()) {
     enable_batch_render_ = value.Number() > 0;
-  } else if (name == list::kEnableScroll && value.IsBool()) {
+  } else if (name == list::kPropEnableScroll && value.IsBool()) {
     SetEnableScrollInteraction(value.Bool());
-  } else if (name == list::kEnableNestedScroll && value.IsBool()) {
+  } else if (name == list::kPropEnableNestedScroll && value.IsBool()) {
     SetNestedScroll(value.Bool());
-  } else if (name == list::kEnableScrollBar) {
+  } else if (name == list::kPropEnableScrollBar) {
     SetScrollbar(value.Bool());
-  } else if (name == list::kBounces && value.IsBool()) {
+  } else if (name == list::kPropBounces && value.IsBool()) {
     SetBounces(value.Bool(), true);
-  } else if (name == list::kNeedVisibleItemInfo && value.IsBool()) {
+  } else if (name == list::kPropNeedVisibleItemInfo && value.IsBool()) {
     enable_need_visible_item_info = value.Bool();
-  } else if (name == list::kExperimentalUpdateStickyForDiff && value.IsBool()) {
+  } else if (name == list::kPropExperimentalUpdateStickyForDiff &&
+             value.IsBool()) {
     update_sticky_for_diff_ = value.Bool();
-  } else if (name == list::kItemSnap) {
+  } else if (name == list::kPropItemSnap) {
     ResolveItemSnapProp(value);
-  } else if (name == list::kEnableInsertPlatformViewOperation) {
+  } else if (name == list::kPropEnableInsertPlatformViewOperation) {
     enable_insert_platform_view_operation_ = value.Bool();
   } else {
     BaseScrollContainer::OnPropUpdate(name, value);
@@ -460,7 +462,7 @@ void UIList::UpdateListContainerInfo(const lepus::Value& params) {
   }
   auto table = params.Table();
   for (const auto& [k, v] : *table) {
-    if (k.IsEqual(list::kDataSourceItemKeys)) {
+    if (k.IsEqual(list::kListContainerInfoItemKeys)) {
       item_keys_.clear();
       if (!v.IsArray()) {
         continue;
@@ -472,7 +474,7 @@ void UIList::UpdateListContainerInfo(const lepus::Value& params) {
           item_keys_.emplace_back(item_key.StdString());
         }
       }
-    } else if (k.IsEqual(list::kDataSourceStickyEnd)) {
+    } else if (k.IsEqual(list::kListContainerInfoStickyEnd)) {
       sticky_bottom_indexes_.clear();
       if (!v.IsArray()) {
         continue;
@@ -485,7 +487,7 @@ void UIList::UpdateListContainerInfo(const lepus::Value& params) {
               static_cast<int32_t>(sticky_bottom_item.Number()));
         }
       }
-    } else if (k.IsEqual(list::kDataSourceStickyStart)) {
+    } else if (k.IsEqual(list::kListContainerInfoStickyStart)) {
       sticky_top_indexes_.clear();
       if (!v.IsArray()) {
         continue;
@@ -1126,23 +1128,25 @@ void UIList::ApplySnapScrollTarget(
   dict->SetValue("currentScrollTop", scroll_offset.second);
   dict->SetValue("targetScrollLeft", std::get<1>(scroll_target));
   dict->SetValue("targetScrollTop", std::get<2>(scroll_target));
-  CustomEvent event{Sign(), list::kSnap, "detail", lepus_value(dict)};
+  CustomEvent event{Sign(), list::kEventSnap, "detail", lepus_value(dict)};
   context_->SendEvent(event);
 }
 
 void UIList::SendScrollEndEvent() {
   auto offset = GetScrollOffset();
   auto param = lepus::Dictionary::Create();
-  param->SetValue(list::kDeltaX, 0);
-  param->SetValue(list::kDeltaY, 0);
-  param->SetValue(list::kScrollLeft, offset.first);
-  param->SetValue(list::kScrollTop, offset.second);
-  param->SetValue(list::kScrollWidth, is_horizontal_ ? content_width_ : width_);
-  param->SetValue(list::kScrollHeight,
+  param->SetValue(list::kScrollInfoDeltaX, 0);
+  param->SetValue(list::kScrollInfoDeltaY, 0);
+  param->SetValue(list::kScrollInfoScrollLeft, offset.first);
+  param->SetValue(list::kScrollInfoScrollTop, offset.second);
+  param->SetValue(list::kScrollInfoScrollWidth,
+                  is_horizontal_ ? content_width_ : width_);
+  param->SetValue(list::kScrollInfoScrollHeight,
                   is_horizontal_ ? height_ : content_height_);
-  param->SetValue(list::kListWidth, width_);
-  param->SetValue(list::kListHeight, height_);
-  CustomEvent event{Sign(), list::kScrollEnd, "detail", lepus_value(param)};
+  param->SetValue(list::kScrollInfoListWidth, width_);
+  param->SetValue(list::kScrollInfoListHeight, height_);
+  CustomEvent event{Sign(), list::kEventScrollEnd, "detail",
+                    lepus_value(param)};
   context_->SendEvent(event);
 }
 
@@ -1200,7 +1204,7 @@ void UIList::SetScrollState(list::ScrollState state) {
     if (enable_need_visible_item_info) {
       param->SetValue("attachedCells", GetVisibleCells());
     }
-    CustomEvent event{Sign(), list::kScrollStateChange, "detail",
+    CustomEvent event{Sign(), list::kEventScrollStateChange, "detail",
                       lepus_value(param)};
     context_->SendEvent(event);
   }

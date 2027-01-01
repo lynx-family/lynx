@@ -68,6 +68,9 @@ class StyleSheetScope;
 namespace gfx {
 class Matrix44;
 }  // namespace gfx
+namespace list {
+enum class BatchRenderStrategy;
+}  // namespace list
 namespace runtime {
 class MessageEvent;
 }  // namespace runtime
@@ -87,9 +90,6 @@ struct LayoutBundle;
 class PseudoElement;
 class ListItemSchedulerAdapter;
 class PlatformLayoutFunctionWrapper;
-namespace list {
-enum class BatchRenderStrategy;
-}  // namespace list
 
 using ElementChildrenArray =
     base::InlineVector<Element*, kChildrenInlineVectorSize>;

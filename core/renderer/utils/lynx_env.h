@@ -102,8 +102,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
     FIX_NEW_ANIMATOR_FLUSH_BUG,
     ENABLE_NEW_ANIMATOR_ON_PATCH_FINISH_OPT,
     ENABLE_EVENT_HANDLE_REFACTOR,
-    // FIXME(dingwang.wxx): remove this config in the next version(remove
-    // in 3.8)
+    // Keep the numeric key for JS getEnv callers. List no longer reads it.
     ENABLE_DECOUPLED_LIST,
     // FIXME(wangyifei.20010605): remove this config in the next version(remove
     // in 3.6)
@@ -490,7 +489,6 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
   bool EnableHarmonyNewOverlay();
   bool EnableNewAnimatorOnPatchFinishOpt();
   bool EnableEventHandleRefactor();
-  bool EnableDecoupledList();
   bool DisableListCallbackIfDetached();
   bool FixRadonTransitionPropertyRemoveBug();
   bool EnableCSSInlineVariables();

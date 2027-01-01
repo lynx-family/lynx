@@ -53,6 +53,11 @@ class MockListElement : public ElementDelegate {
               (uint32_t index, int64_t operationId,
                bool enable_reuse_notification),
               (override));
+  MOCK_METHOD(void, ComponentAtIndexes,
+              (std::unique_ptr<pub::Value> index_array,
+               std::unique_ptr<pub::Value> operation_id_array,
+               bool enable_reuse_notification),
+              (override));
   MOCK_METHOD(void, EnqueueComponent, (int32_t list_item_id), (override));
   void RemoveListItemPaintingNode(int32_t list_item_id) override {}
   void InsertListItemPaintingNode(int32_t list_item_id) override {}
@@ -82,9 +87,6 @@ class MockListElement : public ElementDelegate {
     last_scroll_info_smooth_ = smooth;
     last_scroll_info_scrolling_ = scrolling;
   }
-  void ComponentAtIndexes(std::unique_ptr<pub::Value> index_array,
-                          std::unique_ptr<pub::Value> operation_id_array,
-                          bool enable_reuse_notification = false) {}
   int GetThreadStrategy() const {
     return base::ThreadStrategyForRendering::ALL_ON_UI;
   }

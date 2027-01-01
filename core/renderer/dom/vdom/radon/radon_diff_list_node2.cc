@@ -10,12 +10,12 @@
 #include <utility>
 
 #include "base/trace/native/trace_event.h"
+#include "core/list/decoupled_list_types.h"
 #include "core/renderer/dom/vdom/radon/list_reuse_pool.h"
 #include "core/renderer/dom/vdom/radon/radon_component.h"
 #include "core/renderer/dom/vdom/radon/radon_page.h"
 #include "core/renderer/template_assembler.h"
 #include "core/renderer/trace/renderer_trace_event_def.h"
-#include "core/renderer/ui_component/list/list_types.h"
 #include "core/renderer/utils/base/tasm_utils.h"
 #include "core/renderer/utils/diff_algorithm.h"
 #include "core/services/long_task_timing/long_task_monitor.h"
@@ -739,10 +739,12 @@ bool RadonDiffListNode2::DisablePlatformImplementation() {
   }
   if (!disable_platform_implementation_) {
     const auto& attrs = attributes();
-    const auto& iterator = attrs.find(BASE_STATIC_STRING(list::kCustomLisName));
+    const auto& iterator =
+        attrs.find(BASE_STATIC_STRING(list::kPropCustomListName));
     if (iterator != attrs.end()) {
       disable_platform_implementation_ =
-          iterator->second.String() == BASE_STATIC_STRING(list::kListContainer);
+          iterator->second.String() ==
+          BASE_STATIC_STRING(list::kPropValueListContainer);
     } else if (page_proxy_->element_manager()
                    ->GetEnableNativeListFromPageConfig()) {
       disable_platform_implementation_ = true;

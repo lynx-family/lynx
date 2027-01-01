@@ -23,7 +23,7 @@
 #include "core/renderer/dom/vdom/radon/radon_list_base.h"
 #include "core/renderer/template_assembler.h"
 #include "core/renderer/trace/renderer_trace_event_def.h"
-#include "core/renderer/ui_component/list/list_types.h"
+#include "core/renderer/utils/base/base_def.h"
 #include "core/services/feature_count/feature_counter.h"
 #include "core/services/long_task_timing/long_task_monitor.h"
 
@@ -488,10 +488,11 @@ void ListElement::ResolveEnableNativeList() {
   }
   const auto& attr_map = updated_attr_map();
   // Case 2. Resolve "custom-list-name" property.
-  auto it = attr_map.find(BASE_STATIC_STRING(list::kCustomLisName));
+  auto it = attr_map.find(BASE_STATIC_STRING(list::kPropCustomListName));
   if (it != attr_map.end()) {
     disable_list_platform_implementation_ =
-        it->second.String() == BASE_STATIC_STRING(list::kListContainer);
+        it->second.String() ==
+        BASE_STATIC_STRING(list::kPropValueListContainer);
     return;
   }
   // Case 3: Not set "custom-list-name" property, we get enable native list from
@@ -522,7 +523,7 @@ void ListElement::ResolvePlatformNodeTag() {
 
   // Case 1: Resolve "custom-list-name" property.
   const auto& attr_map = updated_attr_map();
-  auto it = attr_map.find(BASE_STATIC_STRING(list::kCustomLisName));
+  auto it = attr_map.find(BASE_STATIC_STRING(list::kPropCustomListName));
   if (it != attr_map.end()) {
     platform_node_tag_ = it->second.String();
   } else {
@@ -533,14 +534,14 @@ void ListElement::ResolvePlatformNodeTag() {
         config ? config->GetEnableNativeList() : TernaryBool::UNDEFINE_VALUE;
     if (enable_native_list_from_config == TernaryBool::TRUE_VALUE ||
         enable_native_list_only_from_env_) {
-      platform_node_tag_ = BASE_STATIC_STRING(list::kListContainer);
+      platform_node_tag_ = BASE_STATIC_STRING(list::kPropValueListContainer);
     }
   }
 
   // Only redirect an existing list-container to the dedicated list scroll tag.
   // The property must not enable native list by itself.
   auto scroll_new_arch_it = attr_map.find(BASE_STATIC_STRING(kScrollNewArch));
-  if (platform_node_tag_.IsEqual(list::kListContainer) &&
+  if (platform_node_tag_.IsEqual(list::kPropValueListContainer) &&
       scroll_new_arch_it != attr_map.end() &&
       scroll_new_arch_it->second.StdString() == kTrue) {
     platform_node_tag_ = BASE_STATIC_STRING(kListScrollNewArch);
@@ -572,12 +573,13 @@ ParallelFlushReturn ListElement::PrepareForCreateOrUpdate() {
             tasm::report::LynxFeature::CPP_ENABLE_NATIVE_LIST_FROM_ENV);
       }
       // add feature count for custom-list-name
-      if (platform_node_tag.IsEqual(BASE_STATIC_STRING(list::kListContainer)) ||
+      if (platform_node_tag.IsEqual(
+              BASE_STATIC_STRING(list::kPropValueListContainer)) ||
           platform_node_tag.IsEqual(BASE_STATIC_STRING(kListScrollNewArch))) {
         // list-container
         tasm::report::FeatureCounter::Instance()->Count(
             tasm::report::LynxFeature::CPP_LIST_CONTAINER);
-      } else if (!platform_node_tag.IsEqual(list::kList)) {
+      } else if (!platform_node_tag.IsEqual(kListNodeTag)) {
         // custom-list
         tasm::report::FeatureCounter::Instance()->Count(
             tasm::report::LynxFeature::CPP_CUSTOM_LIST);
@@ -607,7 +609,7 @@ ParallelFlushReturn ListElement::PrepareForCreateOrUpdate() {
     batch_render_strategy_flushed_ = true;
     // Get batch_render_strategy from prop.
     auto it = attr_map.find(
-        BASE_STATIC_STRING(list::kExperimentalBatchRenderStrategy));
+        BASE_STATIC_STRING(list::kPropExperimentalBatchRenderStrategy));
     if (it != attr_map.end()) {
       const int value = static_cast<int>(it->second.Number());
       if (value >= static_cast<int>(list::BatchRenderStrategy::kDefault) &&
@@ -636,7 +638,7 @@ ParallelFlushReturn ListElement::PrepareForCreateOrUpdate() {
           element_manager()->GetEnableParallelElement());
     }
     Element::SetAttributeInternal(
-        BASE_STATIC_STRING(list::kExperimentalBatchRenderStrategy),
+        BASE_STATIC_STRING(list::kPropExperimentalBatchRenderStrategy),
         lepus::Value(static_cast<int>(batch_render_strategy_)));
     // Report batch render statistic.
     HandleDelayTask([this]() {
@@ -656,7 +658,7 @@ ParallelFlushReturn ListElement::PrepareForCreateOrUpdate() {
   }
   // Handle experimental-continuous-resolve-tree
   auto it = attr_map.find(
-      BASE_STATIC_STRING(list::kExperimentalContinuousResolveTree));
+      BASE_STATIC_STRING(list::kPropExperimentalContinuousResolveTree));
   if (it != attr_map.end() && it->second.IsBool()) {
     continuous_resolve_tree_ = it->second.Bool();
   }

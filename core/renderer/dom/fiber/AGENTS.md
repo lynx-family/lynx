@@ -35,4 +35,4 @@ This directory does not define a standalone exec. Validate with:
 
 If list behavior is involved, also consider:
 
-- `internal_list_container_testset_exec`
+- `list_container_testset_exec`

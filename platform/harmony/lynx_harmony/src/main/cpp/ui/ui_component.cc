@@ -5,7 +5,7 @@
 
 #include <string>
 
-#include "core/renderer/ui_component/list/list_types.h"
+#include "core/list/decoupled_list_types.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_list.h"
@@ -19,7 +19,7 @@ UIComponent::UIComponent(LynxContext* context, int sign, const std::string& tag)
 
 void UIComponent::OnPropUpdate(const std::string& name,
                                const lepus::Value& value) {
-  if (name == list::kItemKey && value.IsString()) {
+  if (name == list::kFiberDataItemKey && value.IsString()) {
     item_key_ = value.StdString();
   } else if (name == "z-index" && value.IsNumber()) {
     z_index_ = static_cast<int>(value.Number());

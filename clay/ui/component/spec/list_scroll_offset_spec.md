@@ -23,7 +23,7 @@ Out of scope:
 
 - item recycling, anchor selection, and fill logic inside the core
   `ListLayoutManager` (cross-platform, lives under
-  `lynx/core/renderer/ui_component/list/`)
+  `lynx/core/list/`)
 - sticky header/footer transform math beyond its interaction with offsets
 - snap-scroll target selection policy
 

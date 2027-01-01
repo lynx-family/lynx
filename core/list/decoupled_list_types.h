@@ -81,9 +81,7 @@ static constexpr const char kScrollToPositionOffset[] = "offset";
 static constexpr const char kScrollByDelta[] = "delta";
 
 // props
-static constexpr const char* const kPropCustomListName = "custom-list-name";
-static constexpr const char kPropEnableDecoupledList[] =
-    "enable-decoupled-list";
+static constexpr const char kPropCustomListName[] = "custom-list-name";
 static constexpr const char* const kPropScrollOrientation =
     "scroll-orientation";
 static constexpr const char* const kPropVerticalOrientation =
@@ -100,6 +98,8 @@ static constexpr const char* const kPropStickyOffset = "sticky-offset";
 static constexpr const char* const kPropEnableNestedScroll =
     "enable-nested-scroll";
 static constexpr const char* const kPropEnableScroll = "enable-scroll";
+static constexpr const char* const kPropEnableScrollBar = "scroll-bar-enable";
+static constexpr const char* const kPropItemSnap = "item-snap";
 static constexpr const char* const kPropEnableCircularLayout =
     "enable-circular-layout";
 static constexpr const char* const kPropRadonListPlatformInfo =
@@ -142,14 +142,14 @@ static constexpr const char* const kPropExperimentalUpdateStickyForDiff =
 static constexpr const char* const
     kPropExperimentalRecycleAvailableItemBeforeLayout =
         "experimental-recycle-available-item-before-layout";
-static constexpr const char* const kPropExperimentalBatchRenderStrategy =
+static constexpr const char kPropExperimentalBatchRenderStrategy[] =
     "experimental-batch-render-strategy";
 static constexpr const char* const kPropAnchorPriority = "anchor-priority";
 static constexpr const char* const kPropAnchorVisibility = "anchor-visibility";
 static constexpr const char* const kPropAnchorAlign = "anchor-align";
 static constexpr const char* const kPropEnablePreloadSection =
     "experimental-enable-preload-section";
-static constexpr const char* const kPropExperimentalContinuousResolveTree =
+static constexpr const char kPropExperimentalContinuousResolveTree[] =
     "experimental-continuous-resolve-tree";
 static constexpr const char* const kPropListDebugInfoLevel =
     "list-debug-info-level";
@@ -176,7 +176,7 @@ static constexpr const char* const kPropValueTrue = "true";
 static constexpr const char* const kPropValueListTypeSingle = "single";
 static constexpr const char* const kPropValueListTypeFlow = "flow";
 static constexpr const char* const kPropValueListTypeWaterFall = "waterfall";
-static constexpr const char* const kPropValueListContainer = "list-container";
+static constexpr const char kPropValueListContainer[] = "list-container";
 static constexpr const char* const kPropValueUpdateAnimationDefault = "default";
 static constexpr const char* const kPropValueScrollOrientationHorizontal =
     "horizontal";
@@ -218,6 +218,8 @@ static constexpr const char* const kEventNodeAppear = "nodeappear";
 static constexpr const char* const kEventNodeDisappear = "nodedisappear";
 static constexpr const char* const kEventScrollStateChange =
     "scrollstatechange";
+static constexpr const char* const kEventScrollEnd = "scrollend";
+static constexpr const char* const kEventSnap = "snap";
 static constexpr const char* const kEventListDebugInfo = "listdebuginfo";
 static constexpr const char* const kEventParamDetail = "detail";
 
@@ -283,6 +285,19 @@ static constexpr const char* const kDebugInfoAnchorStartAlignmentDelta =
     "start_alignment_delta";
 static constexpr const char* const kDebugInfoAnchorDirty = "dirty";
 static constexpr const char* const kDebugInfoAnchorBinding = "binding";
+
+// list item lifecycle statistic
+static constexpr const char* const kListItemLifecycleStatistic =
+    "lynxsdk_list_item_lifecycle_statistic";
+static constexpr const char* const kListIdSelector = "list_id_selector";
+static constexpr const char* const kListItemUpdateDuration =
+    "list_item_update_duration";
+static constexpr const char* const kListItemRenderDuration =
+    "list_item_render_duration";
+static constexpr const char* const kListItemDispatchDuration =
+    "list_item_dispatch_duration";
+static constexpr const char* const kListItemLayoutDuration =
+    "list_item_layout_duration";
 
 // radon arch data
 static constexpr const char* const kRadonDataDiffResult = "diffResult";

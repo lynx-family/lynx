@@ -82,10 +82,13 @@ fiber_shared_sources = [
 
 lynx_core_source_set("fiber") {
   sources = fiber_shared_sources
-  public_deps = [ "../../css:css_dom" ]
+  public_deps = [
+    "../../../list:list_container_public",
+    "../../css:css_dom",
+  ]
   deps = [
     "../../../../base/src:base_log_headers",
-    "../../ui_component/list:internal_list_container",
     "../../ui_component/list/mediator:list_mediator",
+    "../../utils:renderer_utils",
   ]
 }
