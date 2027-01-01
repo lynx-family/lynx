@@ -158,6 +158,48 @@ TEST(HelperUtilTest, MergeCSSStyleTEST) {
   EXPECT_EQ(res1, res2);
 }
 
+TEST(HelperUtilTest, OrderedDeclarationsPreserveOccurrencesAndProtocolFields) {
+  InspectorStyleSheet sheet{};
+  CSSPropertyDetail color{};
+  color.name_ = "color";
+  color.value_ = "red";
+  color.important_ = true;
+  color.disabled_ = true;
+  sheet.css_properties_.emplace("color", color);
+  color.value_ = "blue";
+  color.important_ = false;
+  color.disabled_ = false;
+  sheet.css_properties_.emplace("color", color);
+  CSSPropertyDetail animation{};
+  animation.name_ = "animation";
+  animation.value_ = R"({"65":"spin"})";
+  sheet.css_properties_.emplace("animation", animation);
+  // Match the occurrence order used by the stylesheet's multimap.
+  auto first = sheet.css_properties_.equal_range("color").first;
+  const bool red_first = first->second.value_ == "red";
+  sheet.property_order_ = {"color", "animation", "color", "missing", "color"};
+  const auto matched =
+      BuildCSSStyle(sheet, CSSStyleFormat::kMatchedOrInline)["cssProperties"];
+  const auto edited =
+      BuildCSSStyle(sheet, CSSStyleFormat::kStyleText)["cssProperties"];
+  ASSERT_EQ(matched.size(), 3u);
+  ASSERT_EQ(edited.size(), 3u);
+  const int red = red_first ? 0 : 2;
+  const int blue = red_first ? 2 : 0;
+  EXPECT_EQ(matched[red]["value"].asString(), "red !important");
+  EXPECT_TRUE(matched[red].isMember("implicit"));
+  EXPECT_FALSE(edited[red].isMember("implicit"));
+  EXPECT_EQ(edited[blue]["value"].asString(), "blue");
+  EXPECT_FALSE(edited[blue].isMember("important"));
+  EXPECT_EQ(matched[1]["value"].asString(), "spin");
+  EXPECT_EQ(edited[1]["value"].asString(), animation.value_);
+
+  sheet.property_order_.clear();
+  EXPECT_EQ(GetOrderedCSSProperties(sheet).size(), 3u);
+  EXPECT_TRUE(BuildCSSStyle(sheet, CSSStyleFormat::kStyleText)["cssProperties"]
+                  .empty());
+}
+
 TEST(HelperUtilTest, MergeCSSStyleSerializesMediaRule) {
   lynx::devtool::InspectorStyleSheet style_sheet;
   style_sheet.empty = false;
