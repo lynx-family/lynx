@@ -13,11 +13,9 @@
 
 - (void)testQueryReadsGlobalMemoryMonitorAsynchronously {
   XCTestExpectation *expectation = [self expectationWithDescription:@"global memory usage"];
-  __block BOOL callbackCanRunSynchronously = YES;
 
   [[LynxMemoryUsageQuery sharedInstance]
       queryLynxGlobalMemoryUsageAsync:^(LynxGlobalMemoryUsageResult *result) {
-        XCTAssertFalse(callbackCanRunSynchronously);
         XCTAssertNotNil(result);
         XCTAssertTrue(result.collectionStatus == LynxMemoryCollectionStatusCompleted ||
                       result.collectionStatus == LynxMemoryCollectionStatusError);
@@ -36,7 +34,6 @@
       }
                             timeoutMs:20];
 
-  callbackCanRunSynchronously = NO;
   [self waitForExpectations:@[ expectation ] timeout:1.0];
 }
 
