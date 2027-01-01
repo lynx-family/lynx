@@ -73,6 +73,7 @@ export class LynxTemplateRenderer {
       resourcesPath: options.resourcesPath,
       resourceFetcher: options.resourceFetcher,
       enableJSRuntime: options.enableJSRuntime,
+      enableCanvas: options.enableCanvas,
       nativeModules: options.nativeModules,
       modules: options.modules,
       onErrorOccurred: (

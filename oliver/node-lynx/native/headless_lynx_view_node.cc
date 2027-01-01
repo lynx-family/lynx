@@ -46,7 +46,6 @@
 #include "platform/embedder/public/lynx_view.h"
 #include "platform/embedder/public/lynx_view_client.h"
 #include "platform/embedder/public/lynx_windowless_renderer.h"
-#include "third_party/skia/include/core/SkColorType.h"
 
 #undef NAPI_MODULE_INIT
 #undef NAPI_MODULE
@@ -151,18 +150,16 @@ enum class DestroyReason {
   kFinalizer,
 };
 
-std::vector<uint8_t> CopyNativeN32PixelsToRgba(const uint8_t* src,
-                                               size_t row_bytes, int width,
-                                               int height) {
-  constexpr bool kNativePixelsAreBgra =
-      kN32_SkColorType == kBGRA_8888_SkColorType;
+std::vector<uint8_t> CopyPixelsToRgba(const uint8_t* src, size_t row_bytes,
+                                      int width, int height,
+                                      lynx_color_type_e color_type) {
   const size_t packed_row_bytes = static_cast<size_t>(width) * 4;
   std::vector<uint8_t> rgba(packed_row_bytes * static_cast<size_t>(height));
 
   for (int y = 0; y < height; ++y) {
     const uint8_t* row = src + static_cast<size_t>(y) * row_bytes;
     uint8_t* out = rgba.data() + static_cast<size_t>(y) * packed_row_bytes;
-    if (kNativePixelsAreBgra) {
+    if (color_type == kLynxColorTypeBGRA_8888) {
       for (int x = 0; x < width; ++x) {
         const size_t offset = static_cast<size_t>(x) * 4;
         out[offset] = row[offset + 2];
@@ -1118,6 +1115,8 @@ struct ViewState {
   // A pending repaint blocks new waiters, but the last submitted pixels and
   // their layout remain readable until the surface or content is replaced.
   bool frame_ready = false;
+  bool runtime_ready = false;
+  std::vector<napi_deferred> runtime_waiters;
   int expected_frame_width = 0;
   int expected_frame_height = 0;
   LayoutSize target_layout;
@@ -1195,16 +1194,17 @@ class NodeLynxRenderer final : public pub::LynxWindowlessRenderer {
         caret_rect_callback_(std::move(caret_rect_callback)),
         marked_text_rect_callback_(std::move(marked_text_rect_callback)) {}
 
-  bool OnSoftwarePresent(const void* allocation, size_t row_bytes,
-                         size_t height) override {
-    if (!allocation || row_bytes == 0 || height == 0) {
+  bool OnSoftwarePresentV2(const void* allocation, size_t row_bytes,
+                           size_t height,
+                           lynx_color_type_e color_type) override {
+    if (!allocation || row_bytes == 0 || row_bytes % 4 != 0 || height == 0) {
       return false;
     }
     auto state = state_.lock();
     if (!state) {
       return false;
     }
-    // The software backing store uses tightly packed N32 pixels.
+    // Both software backends provide tightly packed four-byte pixels.
     const int width = static_cast<int>(row_bytes / 4);
     const int frame_height = static_cast<int>(height);
     if (width <= 0) {
@@ -1212,7 +1212,7 @@ class NodeLynxRenderer final : public pub::LynxWindowlessRenderer {
     }
     const auto* src = reinterpret_cast<const uint8_t*>(allocation);
     std::vector<uint8_t> rgba =
-        CopyNativeN32PixelsToRgba(src, row_bytes, width, frame_height);
+        CopyPixelsToRgba(src, row_bytes, width, frame_height, color_type);
 
     std::vector<napi_deferred> frame_waiters;
     JsDispatcher* dispatcher = nullptr;
@@ -1380,7 +1380,26 @@ class HeadlessTemplateClient final : public embedder::TemplateRendererClient {
 
   void OnReloadTemplate(const std::string&, const std::vector<uint8_t>&,
                         const std::shared_ptr<tasm::TemplateData>&) override {
+    if (auto state = state_.lock()) {
+      std::lock_guard<std::mutex> lock(state->mutex);
+      state->runtime_ready = false;
+    }
     on_reload_();
+  }
+
+  void OnRuntimeReady() override {
+    auto state = state_.lock();
+    if (!state) return;
+    std::lock_guard<std::mutex> lock(state->mutex);
+    if (state->destroyed) return;
+    state->runtime_ready = true;
+    if (!state->runtime_waiters.empty()) {
+      state->dispatcher->Post(
+          [env = state->env,
+           waiters = std::exchange(state->runtime_waiters, {})]() mutable {
+            ResolveWaiters(env, std::move(waiters));
+          });
+    }
   }
 
   void OnLoadTemplate(const std::string& url, const std::vector<uint8_t>&,
@@ -1830,6 +1849,8 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
          nullptr, napi_default, nullptr},
         {"_waitForFrame", nullptr, WaitForFrame, nullptr, nullptr, nullptr,
          napi_default, nullptr},
+        {"_waitForCanvasStartup", nullptr, WaitForCanvasStartup, nullptr,
+         nullptr, nullptr, napi_default, nullptr},
         {"_forceFrame", nullptr, ForceFrame, nullptr, nullptr, nullptr,
          napi_default, nullptr},
         {"_captureFrame", nullptr, CaptureFrame, nullptr, nullptr, nullptr,
@@ -1845,6 +1866,9 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
                       nullptr, sizeof(properties) / sizeof(properties[0]),
                       properties, &cons);
     napi_set_named_property(env, exports, "HeadlessLynxViewNative", cons);
+    napi_value supports_canvas = nullptr;
+    napi_get_boolean(env, HostModuleView::SupportsCanvas(), &supports_canvas);
+    napi_set_named_property(env, exports, "supportsCanvas", supports_canvas);
 
     napi_property_descriptor windowed_properties[] = {
         {"_loadTemplate", nullptr, LoadTemplate, nullptr, nullptr, nullptr,
@@ -1904,8 +1928,8 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
 
   static napi_value New(napi_env env, napi_callback_info info) {
     napi_value js_this = nullptr;
-    size_t argc = 13;
-    napi_value args[13] = {};
+    size_t argc = 14;
+    napi_value args[14] = {};
     napi_get_cb_info(env, info, &argc, args, &js_this, nullptr);
 
     if (argc < 5) {
@@ -1932,7 +1956,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
     if (argc > 12) GetDouble(env, args[12], &obj->max_height_);
     obj->RegisterNativeModules(args[8], args[9],
                                argc > 10 ? args[10] : args[9]);
-    obj->BuildView();
+    obj->BuildView(argc > 13 && GetBool(env, args[13], false));
     napi_wrap(
         env, js_this, obj,
         [](napi_env, void* data, void*) {
@@ -2296,6 +2320,34 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
     return promise;
   }
 
+  static napi_value WaitForCanvasStartup(napi_env env,
+                                         napi_callback_info info) {
+    napi_value js_this = nullptr;
+    napi_get_cb_info(env, info, nullptr, nullptr, &js_this, nullptr);
+    auto* obj = Unwrap(env, js_this);
+    if (!obj || obj->destroyed_) {
+      ThrowError(env, "view is destroyed");
+      return nullptr;
+    }
+    auto& state = *obj->state_;
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (state.runtime_ready) return GetUndefined(env);
+    // Keep ordinary screenshots independent of background JS startup.
+    auto* page = obj->GetPageView();
+    if (!page) return GetUndefined(env);
+    bool has_canvas = false;
+    page->VisitDescendants([&has_canvas](clay::BaseView* child) {
+      const auto& tag = child->GetName();
+      if (tag == "canvas" || tag == "canvas-ng") has_canvas = true;
+    });
+    if (!has_canvas) return GetUndefined(env);
+    napi_value promise = nullptr;
+    napi_deferred deferred = nullptr;
+    napi_create_promise(env, &deferred, &promise);
+    state.runtime_waiters.push_back(deferred);
+    return promise;
+  }
+
   static napi_value ForceFrame(napi_env env, napi_callback_info info) {
     napi_value js_this = nullptr;
     napi_get_cb_info(env, info, nullptr, nullptr, &js_this, nullptr);
@@ -2611,7 +2663,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
         });
   }
 
-  void BuildView() {
+  void BuildView(bool enable_canvas = false) {
     lynx_windowless_renderer_type_e renderer_type = kRendererTypeSoftware;
     if (windowed_) {
       window_host_ = NodeLynxWindowHost::Create(
@@ -2684,7 +2736,8 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
       group_ = GetOrCreateSharedGroup(group_name_);
       builder.SetLynxGroup(group_);
     }
-    if (native_module_bridge_) {
+    HostModuleView::ConfigureCanvas(builder.Impl(), enable_canvas);
+    if (native_module_bridge_ || enable_canvas) {
       module_view_ = std::make_unique<HostModuleView>(builder.Impl(),
                                                       native_module_bridge_);
     } else {
@@ -3344,6 +3397,7 @@ class HeadlessLynxViewNode final : public clay::FrameObserver {
         std::lock_guard<std::mutex> lock(state_->mutex);
         state_->destroyed = true;
         state_->dispatcher = nullptr;
+        load_waiters.swap(state_->runtime_waiters);
         for (auto& waiter : state_->load_waiters) {
           if (waiter.deferred) {
             load_waiters.push_back(waiter.deferred);

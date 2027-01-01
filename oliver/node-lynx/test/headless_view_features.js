@@ -82,7 +82,7 @@ async function main() {
     assert.strictEqual(mock.__state.ctorArgs.length, 2);
     assert.deepStrictEqual(mock.__state.ctorArgs[0].slice(1, 3), [390, 844]);
     assert.deepStrictEqual(mock.__state.ctorArgs[1].slice(1, 3), ['auto', 'auto']);
-    assert.deepStrictEqual(mock.__state.ctorArgs[1].slice(11), [500, 300]);
+    assert.deepStrictEqual(mock.__state.ctorArgs[1].slice(11), [500, 300, false]);
     await renderer.screenshot({ settleMs: 0 });
     assert.strictEqual(mock.__state.forcedFrames, 0);
     await view.screenshot({ settleMs: 0 });
@@ -161,6 +161,25 @@ async function main() {
 
     renderer.destroy();
     view.destroy();
+
+    assert.throws(() => new HeadlessLynxView({ enableCanvas: true }), /does not support Canvas/);
+    mock.supportsCanvas = true;
+    new HeadlessLynxView().destroy();
+    assert.strictEqual(mock.__state.ctorArgs.at(-1)[13], true);
+    new HeadlessLynxView({ enableJSRuntime: false }).destroy();
+    assert.strictEqual(mock.__state.ctorArgs.at(-1)[13], false);
+    new LynxTemplateRenderer({ enableCanvas: false }).destroy();
+    assert.strictEqual(mock.__state.ctorArgs.at(-1)[13], false);
+    assert.throws(() => new HeadlessLynxView({ enableCanvas: 'false' }), /must be a boolean/);
+    assert.throws(() => new HeadlessLynxView({
+      enableCanvas: true, enableJSRuntime: false,
+    }), /requires enableJSRuntime/);
+    assert.throws(() => new HeadlessLynxView({
+      enableCanvas: true, nativeModules: { CanvasNativeModule: {} },
+    }), /CanvasNativeModule is reserved/);
+    const canvas = new LynxTemplateRenderer();
+    assert.strictEqual(mock.__state.ctorArgs.at(-1)[13], true);
+    canvas.destroy();
     console.log('headless view features tests passed.');
   } finally {
     if (prevOverride === undefined) {

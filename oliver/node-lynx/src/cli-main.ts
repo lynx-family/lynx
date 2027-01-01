@@ -30,6 +30,7 @@ type CliOptions = {
   debugRouter: boolean;
   debugRouterSchema?: string;
   allowAnyOpenCardSource: boolean;
+  enableCanvas?: boolean;
   logLevel?: LynxLogLevel;
 };
 
@@ -60,6 +61,8 @@ Options:
   --title <text>                   Preview window title.
   --debug-router-schema <schema>   Connect debug-router with the given schema.
   --no-debug-router                Disable preview debug-router startup. Requires a template input.
+  --no-canvas                      Disable Canvas for render and headless OpenCard.
+                                   Canvas can read local files on supported builds.
   --allow-any-open-card-source     Let DebugRouter OpenCard load local files and loopback or private hosts.
                                    By default OpenCard only loads public http(s) URLs.
   --log-level <level>              Lynx log level: verbose, debug, info, warning, error, fatal, or silent.
@@ -159,6 +162,7 @@ function parseArgs(argv: string[]): CliOptions | undefined {
   let debugRouter = true;
   let debugRouterSchema: string | undefined;
   let allowAnyOpenCardSource = false;
+  let enableCanvas: boolean | undefined;
   let logLevel: LynxLogLevel | undefined;
 
   const setTemplate = (value: string, kind: TemplateKind): void => {
@@ -245,6 +249,8 @@ function parseArgs(argv: string[]): CliOptions | undefined {
       }
     } else if (arg === '--no-debug-router') {
       debugRouter = false;
+    } else if (arg === '--no-canvas') {
+      enableCanvas = false;
     } else if (arg === '--allow-any-open-card-source') {
       allowAnyOpenCardSource = true;
     } else if (arg === '--log-level' || arg.startsWith('--log-level=')) {
@@ -312,6 +318,7 @@ function parseArgs(argv: string[]): CliOptions | undefined {
     debugRouter,
     debugRouterSchema,
     allowAnyOpenCardSource,
+    enableCanvas,
     logLevel,
   };
 }
@@ -505,6 +512,7 @@ function registerDebugRouterHeadlessOpenCardHandlers(
 ): () => void {
   const openCards = new HeadlessOpenCardManager({
     view: {
+      enableCanvas: options.enableCanvas,
       width: options.width,
       height: options.height,
       devicePixelRatio: options.devicePixelRatio,
@@ -672,6 +680,7 @@ async function runCommand(
 
   const outputPath = path.resolve(options.outputPath);
   const view = new HeadlessLynxView({
+    enableCanvas: options.enableCanvas,
     width: options.width,
     height: options.height,
     devicePixelRatio: options.devicePixelRatio,

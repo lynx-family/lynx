@@ -7,6 +7,7 @@
 
 #include <memory>
 
+#include "platform/embedder/lynx_view_builder_priv.h"
 #include "platform/embedder/lynx_view_priv.h"
 
 namespace lynx::node {
@@ -20,7 +21,16 @@ struct HostModuleView {
                  const std::shared_ptr<NativeModuleBridgeState>& bridge);
   ~HostModuleView();
 
+  static bool SupportsCanvas();
+  static void ConfigureCanvas(lynx_view_builder_t* builder, bool enabled);
+
   lynx_view_t view;
+
+ private:
+  using ExtensionMap = decltype(lynx_view_builder_t::extension_modules_);
+  std::shared_ptr<runtime::ExtensionModuleFactory> CreateExtensions(
+      const ExtensionMap& modules);
+  std::shared_ptr<runtime::ExtensionModuleFactory> extensions_;
 };
 
 }  // namespace lynx::node

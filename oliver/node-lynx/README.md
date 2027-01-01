@@ -66,6 +66,10 @@ node-lynx preview
 Rules:
 
 - `render` captures a headless screenshot.
+- On builds that include Canvas, headless views enable it by default with
+  the background JS runtime. Use `--no-canvas` for render and headless
+  OpenCard, or pass `enableCanvas: false` in the JS API. Canvas can read
+  local files independently of the resource fetcher.
 - `preview` is macOS-only and opens a visible AppKit window.
 - `--template <path>` loads a local Lynx bundle.
 - `--url <url>` loads a remote `http://` or `https://` Lynx bundle URL.

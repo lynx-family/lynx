@@ -38,8 +38,9 @@ def prepare_skity_fontconfig(root, out, env):
   return dotfile
 
 
-def build(root, oliver):
-  args = oliver.parse_args()
+def build(root, oliver, args=None, linux_runtime_files=()):
+  if args is None:
+    args = oliver.parse_args()
   out = root / 'out/Default'
   if args.platform == 'linux':
     if args.clean:
@@ -81,6 +82,10 @@ def build(root, oliver):
   shutil.copy(output / 'icudtl.dat', target)
   if args.platform == 'linux':
     shutil.copy(license_file, target / 'LICENSE.fontconfig')
+    # Libraries resolved relative to the addon must accompany both copies.
+    for filename in linux_runtime_files:
+      shutil.copy(out / filename, output)
+      shutil.copy(out / filename, target)
 
 
 if __name__ == '__main__':

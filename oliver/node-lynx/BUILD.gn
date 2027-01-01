@@ -47,6 +47,7 @@ source_set("node_lynx_native") {
     "native/headless_event_simulation_proxy.cc",
     "native/headless_lynx_view_node.cc",
     "native/headless_native_module_bridge.cc",
+    "native/host_extensions_stub.cc",
     "native/host_module_view.cc",
     "native/napi_lepus_converter.cc",
     "native/node_lynx_host_script.cc",
