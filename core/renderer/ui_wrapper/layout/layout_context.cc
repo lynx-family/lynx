@@ -487,6 +487,9 @@ void LayoutContext::InsertLayoutNode(int32_t parent_id, int32_t child_id,
   auto parent = FindNodeById(parent_id);
   auto child = FindNodeById(child_id);
   parent->InsertNode(child, index);
+  if (child->slnode()->IsNewFixed()) {
+    UpdateFixedNodeSet(child, true);
+  }
   if (!parent->is_common() &&
       (!child->is_common() || child->is_inline_view())) {
     platform_impl_->InsertLayoutNode(parent->id(), child->id(), index);
@@ -539,6 +542,11 @@ void LayoutContext::RemoveLayoutNode(int32_t parent_id, int32_t child_id) {
 void LayoutContext::DestroyLayoutNode(int32_t id) {
   auto node = FindNodeById(id);
   if (node != nullptr) {
+    // Style updates can register fixed nodes before they have a parent, so
+    // destruction must unregister them independently of parent removal.
+    if (node->slnode()->IsNewFixed()) {
+      UpdateFixedNodeSet(node, false);
+    }
     UnlinkNodeFromChildren(node);
     UnlinkNodeFromParent(node);
     bool has_platform_shadownode = !node->is_common() || node->is_inline_view();

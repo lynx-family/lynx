@@ -16,6 +16,9 @@ namespace starlight {
 using FloatPoint = base::geometry::FloatPoint;
 struct LayoutResultForRendering {
   DirectionValue<float> padding_, border_, margin_, sticky_pos_;
+  // Starlight publishes the pixel-aligned border-box origin relative to the
+  // containing block's border box. Consumers convert to their own coordinates
+  // when needed.
   FloatPoint offset_;
   FloatSize size_;
   LayoutResultForRendering()
