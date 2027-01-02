@@ -6,6 +6,7 @@ declare module '*.png?inline';
 
 declare module '@lynx-js/types' {
   interface GlobalProps {
+    platform?: string;
     preferredTheme?: string;
     frontendTheme?: string;
     theme: string;

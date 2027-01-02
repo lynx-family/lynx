@@ -9,12 +9,30 @@ namespace lynx {
 namespace example {
 
 void ExampleGenericResourceFetcher::FetchResource(
-    std::shared_ptr<pub::resource::LynxResourceRequest> fetcher_equest,
+    std::shared_ptr<pub::resource::LynxResourceRequest> request,
     std::shared_ptr<pub::resource::LynxResourceResponse> fetcher_response) {
-  const char *url_str = fetcher_equest->GetUrl();
+  const char *url_str = request->GetUrl();
   NSString *ns_string = [NSString stringWithUTF8String:url_str];
 
   NSURL *url = [NSURL URLWithString:ns_string];
+  if (request->GetType() == kLynxResourceTypeLazyBundle &&
+      [ns_string hasPrefix:@"file://lynx?local://showcase/lazy-bundle/async/"]) {
+    // Resolve only a packaged async chunk, never an arbitrary file URL.
+    NSString *name = [NSURL URLWithString:url.query].lastPathComponent;
+    NSURL *bundle = nil;
+    if ([name.pathExtension isEqualToString:@"bundle"] && ![name containsString:@"/"]) {
+      bundle = [[NSBundle mainBundle] URLForResource:name
+                                       withExtension:nil
+                                        subdirectory:@"Resource/showcase/lazy-bundle/async"];
+    }
+    if (!bundle) {
+      fetcher_response->SetCode(-1);
+      fetcher_response->SetErrorMessage("Missing local showcase lazy bundle");
+      fetcher_response->Complete();
+      return;
+    }
+    url = bundle;
+  }
   NSMutableURLRequest *nsRequest = [NSMutableURLRequest requestWithURL:url];
   NSURLSession *session = [NSURLSession sharedSession];
   NSURLSessionDataTask *dataTask =

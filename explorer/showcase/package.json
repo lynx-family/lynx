@@ -8,6 +8,12 @@
     "build": "pnpm --filter @showcase/menu run build"
   },
   "dependencies": {
+    "@lynx-example-darwin/css": "https://pkg.pr.new/@lynx-example/css@d6aeab2",
+    "@lynx-example-darwin/fetch": "https://pkg.pr.new/@lynx-example/fetch@d6aeab2",
+    "@lynx-example-darwin/layout": "https://pkg.pr.new/@lynx-example/layout@d6aeab2",
+    "@lynx-example-darwin/lazy-bundle": "https://pkg.pr.new/@lynx-example/lazy-bundle@d6aeab2",
+    "@lynx-example-darwin/scroll-view": "https://pkg.pr.new/@lynx-example/scroll-view@d6aeab2",
+    "@lynx-example-darwin/text": "https://pkg.pr.new/@lynx-example/text@d6aeab2",
     "@lynx-example/animation": "0.3.0",
     "@lynx-example/css": "0.7.0",
     "@lynx-example/fetch": "0.3.0",
