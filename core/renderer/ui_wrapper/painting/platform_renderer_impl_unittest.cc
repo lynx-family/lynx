@@ -77,4 +77,51 @@ TEST(PlatformRendererImplTest, ClipPathPropertyOwnsOnlyTheCurrentResource) {
   EXPECT_TRUE(first->HasOneRef());
 }
 
+TEST(PlatformRendererImplTest, MaskPropertyOwnsOnlyTheCurrentResource) {
+  auto renderer = fml::MakeRefCounted<TestPlatformRenderer>(1);
+  auto first_image = fml::MakeRefCounted<PaintImage>(1);
+  auto second_image = fml::MakeRefCounted<PaintImage>(2);
+  auto update_mask = [&](fml::RefPtr<PaintImage> image) {
+    DisplayListBuilder mask_builder;
+    mask_builder.BeginMaskLayer(MaskComposite::kAdd)
+        .BackgroundImage(std::move(image), 0, 0, 1, 1)
+        .EndMaskLayer();
+    DisplayListBuilder builder;
+    builder.MaskProperty(mask_builder.Build());
+    renderer->UpdateDisplayList(builder.Build());
+  };
+
+  update_mask(first_image);
+  const DisplayList* first_mask = renderer->GetMaskDisplayList();
+  ASSERT_NE(first_mask, nullptr);
+  EXPECT_FALSE(first_image->HasOneRef());
+
+  // Content-only update without kMask preserves the active mask.
+  DisplayListBuilder content_builder;
+  content_builder.Begin(1, PlatformRendererType::kView, 0, 0, 10, 10)
+      .Fill(0xFF00FF00, -1)
+      .End();
+  renderer->UpdateDisplayList(content_builder.Build());
+  EXPECT_EQ(renderer->GetMaskDisplayList(), first_mask);
+  EXPECT_FALSE(first_image->HasOneRef());
+
+  // Replacing the mask releases the previous resource.
+  update_mask(second_image);
+  EXPECT_TRUE(first_image->HasOneRef());
+  EXPECT_FALSE(second_image->HasOneRef());
+  EXPECT_NE(renderer->GetMaskDisplayList(), first_mask);
+  ASSERT_NE(renderer->GetMaskDisplayList(), nullptr);
+
+  // Explicit clear releases the current mask.
+  DisplayListBuilder clear_builder;
+  clear_builder.MaskProperty(nullptr);
+  renderer->UpdateDisplayList(clear_builder.Build());
+  EXPECT_EQ(renderer->GetMaskDisplayList(), nullptr);
+  EXPECT_TRUE(second_image->HasOneRef());
+
+  update_mask(first_image);
+  renderer = nullptr;
+  EXPECT_TRUE(first_image->HasOneRef());
+}
+
 }  // namespace lynx::tasm

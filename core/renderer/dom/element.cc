@@ -2280,8 +2280,9 @@ void Element::CheckFixedSticky(CSSPropertyID id, const tasm::CSSValue& value) {
 
 bool Element::IsStackingContextNode() {
   if (EnableFragmentLayerRender()) {
-    const auto& clip_path = computed_css_style()->GetClipPath();
-    if (element_manager()->root() == this || clip_path) {
+    const auto* style = computed_css_style();
+    if (element_manager()->root() == this || style->GetClipPath() ||
+        style->HasMaskImage()) {
       return true;
     }
   }
