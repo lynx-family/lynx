@@ -1673,6 +1673,21 @@ enableGridPlacementShorthands:
   author: renzhongyue
   since: '3.9'
   export: true
+enableWebBackgroundAndMaskParsing:
+  description: >-
+    Uses web defaults for background and mask layers, including layers without
+    an image. Backgrounds use padding-box for positioning and border-box for
+    clipping. Masks use border-box for both. Explicit box values take precedence.
+    Supports edge offsets and validates image lists, positions and sizes.
+    Enabled by default for targetSdkVersion 4.7 and later.
+  defaultValue: 'false'
+  valueType: bool
+  versionOverrides:
+    - minSDKVersion: LYNX_VERSION_4_7
+      value: 'true'
+  author: renzhongyue
+  since: '4.7'
+  export: true
 enableFlexBasisZeroPercent:
   description: When enabled, flex-basis defaults to 0% instead of 0 when omitted in flex shorthand, matching web browser behavior.
   defaultValue: 'false'

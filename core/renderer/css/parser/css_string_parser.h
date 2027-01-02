@@ -277,7 +277,8 @@ class CSSStringParser final {
 
   bool AtEnd();
   bool ConsumePosition(bool& horizontal_edge, bool& vertical_edge,
-                       CSSValue& ret);
+                       CSSValue& ret, bool web_layer = false);
+  bool ConsumeWebLayerLength(CSSValue& value);
   /// LengthOrPercentage
   CSSValue Length();
   void LengthTo(CSSValue& target);
@@ -314,6 +315,7 @@ class CSSStringParser final {
   ///               center | [ top | bottom ] < length-percentage> ? ]
   ///             ]
   bool BackgroundPosition(CSSValue& x, CSSValue& y);
+  bool WebBackgroundPosition(CSSValue& x, CSSValue& y);
   /// <bg-size> = [ <length-percentage> | auto ] {1, 2} | cover | contain
   bool BackgroundSize(CSSValue& x, CSSValue& y);
   /// <repeat-style> = repeat-x | repeat-y | [ repeat | no-repeat] {1, 2}

@@ -775,6 +775,15 @@ class LynxConfigDecoder final {
       page_config->SetEnableGridPlacementShorthands(true);
     }
 
+    if (doc.HasMember(config::kEnableWebBackgroundAndMaskParsing) &&
+        doc[config::kEnableWebBackgroundAndMaskParsing].IsBool()) {
+      page_config->SetEnableWebBackgroundAndMaskParsing(
+          doc[config::kEnableWebBackgroundAndMaskParsing].GetBool());
+    } else if (lynx::tasm::Config::IsHigherOrEqual(target_sdk_version,
+                                                   LYNX_VERSION_4_7)) {
+      page_config->SetEnableWebBackgroundAndMaskParsing(true);
+    }
+
     if (doc.HasMember(config::kEnableFlexBasisZeroPercent) &&
         doc[config::kEnableFlexBasisZeroPercent].IsBool()) {
       page_config->SetEnableFlexBasisZeroPercent(

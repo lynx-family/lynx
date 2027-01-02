@@ -45,6 +45,8 @@ class LynxDisplayListApplier {
 
   base::Vector<DisplayListSegment> UpdateDisplayList(
       const DisplayList& display_list);
+  void DrawMask(const DisplayList& mask_display_list,
+                OH_Drawing_Canvas* canvas);
   void ApplyDisplayList(const DisplayList& display_list,
                         OH_Drawing_Canvas* canvas,
                         const DisplayListSegment& segment);
@@ -54,11 +56,17 @@ class LynxDisplayListApplier {
                                 const DisplayListReader& reader,
                                 OH_Drawing_Canvas* canvas, float density,
                                 const DisplayListSegment& segment);
+  void DrawImageLayer(OH_Drawing_Canvas* canvas, const DisplayListItem& item,
+                      const DisplayListReader& reader,
+                      const std::vector<RoundedRectangle>& boxes,
+                      float density);
   void DrawBackgroundImage(OH_Drawing_Canvas* canvas, int32_t image_id,
                            int32_t tiling_index, int32_t clip_index,
                            int32_t repeat_x, int32_t repeat_y,
                            BackgroundSizeMode size_mode, float position_x,
-                           float position_y, float density);
+                           float position_y,
+                           const std::vector<RoundedRectangle>& boxes,
+                           float density);
 
   LynxRendererContext* context_{nullptr};
   std::weak_ptr<UIBase> host_;

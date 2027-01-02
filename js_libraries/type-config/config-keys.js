@@ -37,6 +37,7 @@ const configKeys = [
   'enableSimultaneousTap',
   'enableTextOverflow',
   'enableTransformedTouchPosition',
+  'enableWebBackgroundAndMaskParsing',
   'fetchBundleInCurrentThread',
   'fontScaleEffectiveOnlyOnSp',
   'includeFontPadding',

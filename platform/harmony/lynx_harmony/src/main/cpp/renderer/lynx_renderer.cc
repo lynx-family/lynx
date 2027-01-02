@@ -42,6 +42,13 @@ void LynxRenderer::Draw(OH_Drawing_Canvas* canvas) {
   }
 }
 
+void LynxRenderer::DrawMask(const DisplayList& mask_display_list,
+                            OH_Drawing_Canvas* canvas) {
+  if (display_list_applier_) {
+    display_list_applier_->DrawMask(mask_display_list, canvas);
+  }
+}
+
 void LynxRenderer::DrawSegment(size_t index, OH_Drawing_Canvas* canvas) {
   if (canvas == nullptr || !display_list_applier_ || !display_list_ ||
       index >= segments_.size()) {

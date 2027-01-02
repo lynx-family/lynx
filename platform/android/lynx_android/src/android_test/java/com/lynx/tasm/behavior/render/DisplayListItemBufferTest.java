@@ -31,6 +31,44 @@ public class DisplayListItemBufferTest {
   }
 
   @Test
+  public void testMaskScopesUseImageOffsetsAndSharedStride() {
+    NativeDisplayListBuilder.ensureRegistered();
+    try (NativeDisplayListBuilder builder = new NativeDisplayListBuilder()) {
+      ByteBuffer items =
+          builder.beginMaskLayer(DisplayListApplier.MASK_COMPOSITE_ADD)
+              .recordBox(0, 0, 10, 10)
+              .backgroundImage(42, 0, 0, 1, 0)
+              .endMaskLayer()
+              .beginMaskLayer(DisplayListApplier.MASK_COMPOSITE_INTERSECT)
+              .endMaskLayer()
+              .beginMaskLayer(DisplayListApplier.MASK_COMPOSITE_SUBTRACT)
+              .radialGradient(new int[] {0, -1}, new float[] {0, 1}, 0, 0, 1, 1, 4, 5, 6, 7)
+              .endMaskLayer()
+              .toItemsBuffer()
+              .order(ByteOrder.nativeOrder());
+      int stride = DisplayListApplier.DISPLAY_LIST_ITEM_SIZE;
+      assertEquals(9 * stride, items.capacity());
+      assertItemType(items, 0, DisplayListApplier.OP_BEGIN_MASK_LAYER);
+      assertEquals(DisplayListApplier.MASK_COMPOSITE_ADD,
+          getInt(items, 0, DisplayListApplier.BEGIN_MASK_LAYER_COMPOSITE_OFFSET));
+      assertItemType(items, 1, DisplayListApplier.OP_RECORD_BOX);
+      assertItemType(items, 2, DisplayListApplier.OP_BACKGROUND_IMAGE);
+      assertEquals(42, getInt(items, 2, DisplayListApplier.BACKGROUND_IMAGE_ID_OFFSET));
+      assertItemType(items, 3, DisplayListApplier.OP_END_MASK_LAYER);
+      assertItemType(items, 4, DisplayListApplier.OP_BEGIN_MASK_LAYER);
+      assertEquals(DisplayListApplier.MASK_COMPOSITE_INTERSECT,
+          getInt(items, 4, DisplayListApplier.BEGIN_MASK_LAYER_COMPOSITE_OFFSET));
+      assertItemType(items, 5, DisplayListApplier.OP_END_MASK_LAYER);
+      assertItemType(items, 6, DisplayListApplier.OP_BEGIN_MASK_LAYER);
+      assertEquals(DisplayListApplier.MASK_COMPOSITE_SUBTRACT,
+          getInt(items, 6, DisplayListApplier.BEGIN_MASK_LAYER_COMPOSITE_OFFSET));
+      assertItemType(items, 7, DisplayListApplier.OP_RADIAL_GRADIENT);
+      assertFloatEquals(7, getFloat(items, 7, DisplayListApplier.RADIAL_GRADIENT_RADIUS_Y_OFFSET));
+      assertItemType(items, 8, DisplayListApplier.OP_END_MASK_LAYER);
+    }
+  }
+
+  @Test
   public void testCppGeneratedDisplayListMatchesAndroidLayout() {
     ByteBuffer items =
         PlatformRendererContext.makeReadOnlyDisplayListBuffer(nativeCreateDisplayListItemsBuffer());

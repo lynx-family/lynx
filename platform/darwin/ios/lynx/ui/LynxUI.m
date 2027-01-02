@@ -1113,7 +1113,9 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 }
 
 - (UIView*)childrenContainerView {
-  return self.view;
+  UIView* view = self.view;
+  LynxRenderer* renderer = [(id<LynxRendererHost>)view renderer];
+  return [renderer childContainerView] ?: view;
 }
 
 - (BOOL)hasSharedBackingLayer {

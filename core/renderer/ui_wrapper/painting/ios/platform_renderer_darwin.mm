@@ -236,7 +236,8 @@ void PlatformRendererDarwin::OnAddChild(PlatformRenderer* child, int index,
     return;
   }
 
-  UIView<LynxRendererHost>* view = GetUIView();
+  UIView<LynxRendererHost>* host = GetUIView();
+  UIView* view = [host.renderer childContainerView] ?: host;
   if (view == nil) {
     return;
   }

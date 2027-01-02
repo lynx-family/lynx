@@ -13,6 +13,7 @@
 #import <Lynx/LynxTextLayer.h>
 #import <Lynx/LynxTextRenderManager.h>
 #import <Lynx/LynxUIContext.h>
+#import <Lynx/LynxWeakProxy.h>
 #import <Lynx/UIView+Lynx.h>
 #import "LynxClipMask.h"
 #import "LynxDisplayListApplier+Internal.h"
@@ -40,6 +41,22 @@
 @end
 
 @implementation LynxHostDrawingContainerLayer
+@end
+
+// The renderer host stays in its native parent. Its mask covers both the
+// decorations and this inner view, which owns the independent overflow clip.
+@interface LynxMaskedContentView : UIView
+@end
+
+@implementation LynxMaskedContentView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  UIView *hit = [super hitTest:point withEvent:event];
+  return hit == self ? nil : hit;
+}
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+  return YES;
+}
 @end
 
 @interface LynxRendererContext (TextContentReuse)
@@ -378,7 +395,140 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
                                  borderColors, NO);
 }
 
+CGBlendMode MaskBlendMode(MaskComposite op) {
+  switch (op) {
+    case MaskComposite::kSubtract:
+      return kCGBlendModeSourceOut;
+    case MaskComposite::kIntersect:
+      return kCGBlendModeSourceIn;
+    case MaskComposite::kExclude:
+      return kCGBlendModeXOR;
+    default:
+      return kCGBlendModeNormal;
+  }
+}
+
 }  // namespace
+
+// Keep single masks and additive stacks as live Core Animation layers. Only
+// non-additive operators require a backing store for the combined alpha plane.
+@interface LynxFragmentMaskLayer : CALayer
+- (void)beginSource:(MaskComposite)op;
+- (void)addSourceLayer:(CALayer *)layer;
+@property(nonatomic, weak) UIView *host;
+- (void)imageDidChange:(CALayer *)layer;
+- (void)stopAnimating;
+@end
+
+@implementation LynxFragmentMaskLayer {
+  NSMutableArray<CALayer *> *_sources;
+  base::Vector<CGBlendMode> _modes;
+  NSMapTable<CALayer *, CAKeyframeAnimation *> *_animations;
+  CADisplayLink *_displayLink;
+}
+
+- (void)beginSource:(MaskComposite)op {
+  if (!_sources) {
+    if (op == MaskComposite::kAdd) return;
+    CALayer *bottom = [CALayer layer];
+    bottom.frame = self.bounds;
+    NSArray<CALayer *> *layers = self.sublayers;
+    self.sublayers = nil;
+    bottom.sublayers = layers;
+    _sources = [NSMutableArray arrayWithObject:bottom];
+    _modes.push_back(kCGBlendModeNormal);
+    self.needsDisplayOnBoundsChange = YES;
+    [self updateDisplayLink];
+  }
+  // An empty source also participates, e.g. intersect with a pending image.
+  CALayer *source = [CALayer layer];
+  source.frame = self.bounds;
+  [_sources addObject:source];
+  _modes.push_back(MaskBlendMode(op));
+  [self setNeedsDisplay];
+}
+
+- (void)addSourceLayer:(CALayer *)layer {
+  [(_sources.lastObject ?: self) addSublayer:layer];
+}
+
+- (void)imageDidChange:(CALayer *)layer {
+  if (!layer || _host.layer.mask != self) return;
+  if (_sources) [self setNeedsDisplay];
+  [_animations removeObjectForKey:layer];
+  // ImageManager installs discrete, equal-duration frames on the image tile.
+  // A detached source has no presentation layer, so sample the same frames
+  // when the mask needs Core Graphics composition.
+  for (NSString *key in layer.animationKeys) {
+    CAKeyframeAnimation *animation = (CAKeyframeAnimation *)[layer animationForKey:key];
+    if (![animation isKindOfClass:CAKeyframeAnimation.class] ||
+        ![animation.keyPath isEqualToString:@"contents"] || animation.duration <= 0 ||
+        animation.values.count < 2) {
+      continue;
+    }
+    if (!_animations) _animations = [NSMapTable strongToStrongObjectsMapTable];
+    CAKeyframeAnimation *frames = [animation copy];
+    frames.beginTime = CACurrentMediaTime();
+    [_animations setObject:frames forKey:layer];
+    break;
+  }
+  [self updateDisplayLink];
+}
+
+- (void)updateDisplayLink {
+  if (!_sources || !_animations.count) {
+    [self stopAnimating];
+  } else if (!_displayLink) {
+    _displayLink = [CADisplayLink displayLinkWithTarget:[LynxWeakProxy proxyWithTarget:self]
+                                               selector:@selector(advanceImages:)];
+    [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+  }
+}
+
+- (void)advanceImages:(CADisplayLink *)link {
+  if (!_host.window || _host.hidden) return;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (CALayer *layer in _animations) {
+    CAKeyframeAnimation *frames = [_animations objectForKey:layer];
+    double elapsed = MAX(0.0, link.timestamp - frames.beginTime);
+    double phase = fmod(elapsed, frames.duration) / frames.duration;
+    NSUInteger index = MIN((NSUInteger)(phase * frames.values.count), frames.values.count - 1);
+    id frame = frames.values[index];
+    if (layer.contents != frame) {
+      layer.contents = frame;
+      [self setNeedsDisplay];
+    }
+  }
+  [CATransaction commit];
+}
+
+- (void)stopAnimating {
+  [_displayLink invalidate];
+  _displayLink = nil;
+}
+
+- (void)dealloc {
+  [_displayLink invalidate];
+}
+
+- (void)drawInContext:(CGContextRef)ctx {
+  for (NSUInteger i = 0; i < _sources.count; ++i) {
+    CGContextSaveGState(ctx);
+    if (_modes[i] != kCGBlendModeNormal) {
+      CGContextSetBlendMode(ctx, _modes[i]);
+      CGContextBeginTransparencyLayerWithRect(ctx, self.bounds, nullptr);
+      CGContextSetBlendMode(ctx, kCGBlendModeNormal);
+    }
+    [_sources[i] renderInContext:ctx];
+    if (_modes[i] != kCGBlendModeNormal) {
+      CGContextEndTransparencyLayer(ctx);
+    }
+    CGContextRestoreGState(ctx);
+  }
+}
+
+@end
 
 @interface LynxDisplayListApplier ()
 
@@ -410,6 +560,8 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 
   base::Vector<RoundedRectangle> box_array_;
 
+  LynxMaskedContentView *_maskedContentView;
+  LynxFragmentMaskLayer *_maskLayer;
   CALayer *_refLayer;
   CALayer *_hostDecorationRefLayer;
   CALayer *_hostBackgroundLayer;
@@ -479,7 +631,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
       mask.position = bounds.origin;
       scope.layer.mask = mask;
     }
-    UIView *parent = _drawingScope ?: _view;
+    UIView *parent = _drawingScope ?: [self contentView];
     [parent addSubview:scope];
     if (_refLayer) {
       [parent.layer insertSublayer:scope.layer above:_refLayer];
@@ -491,7 +643,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
     _drawingScope = scope;
     _refLayer = nil;
   }
-  return _drawingScope ?: _view;
+  return _drawingScope ?: [self contentView];
 }
 
 - (void)unwrapClipViews {
@@ -522,7 +674,8 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
     return;
   }
 
-  NSArray<UIView *> *hostSubviewsSnapshot = [_view.subviews copy];
+  UIView *contentView = [self contentView];
+  NSArray<UIView *> *hostSubviewsSnapshot = [contentView.subviews copy];
   if (_previousImageViews.count != 0) {
     NSMutableArray<UIView *> *nativeSubviews = [NSMutableArray new];
     for (UIView *view in hostSubviewsSnapshot) {
@@ -721,122 +874,12 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
         break;
       }
       case DisplayListOpType::kBackgroundImage: {
-        const auto &background = item.payload.background_image;
-        if (background.tiling_index < 0 || background.clip_index < 0 ||
-            static_cast<size_t>(background.tiling_index) >= box_array_.size() ||
-            static_cast<size_t>(background.clip_index) >= box_array_.size()) {
-          break;
-        }
-        LynxImageManager *imageManager = [self imageManagerForID:background.image_id];
-        const auto &tilingBox = box_array_[background.tiling_index];
-        const auto &clipBox = box_array_[background.clip_index];
-        CGRect clipRect = OffsetBoxRect(clipBox, left_offset_, top_offset_);
-        if (imageManager == nil || CGRectIsEmpty(clipRect) || tilingBox.GetWidth() <= 0 ||
-            tilingBox.GetHeight() <= 0) {
-          break;
-        }
-
-        const CGFloat scale = _view.window.screen.scale ?: _view.contentScaleFactor;
-        const bool repeatX = background.repeat_x == LynxBackgroundRepeatRepeat;
-        const bool repeatY = background.repeat_y == LynxBackgroundRepeatRepeat;
-        CAReplicatorLayer *horizontal = [CAReplicatorLayer layer];
-        CAReplicatorLayer *vertical = [CAReplicatorLayer layer];
-        horizontal.frame = CGRectMake(0, 0, clipRect.size.width, clipRect.size.height);
-        vertical.frame = clipRect;
-        CALayer *imageLayer = [CALayer layer];
-        __weak CALayer *weakImageLayer = imageLayer;
-        __weak CAReplicatorLayer *weakHorizontal = horizontal;
-        __weak CAReplicatorLayer *weakVertical = vertical;
-        // Capture geometry by value; the display list may change before loading completes.
-        const CGRect fallbackRect = CGRectMake(tilingBox.GetX(), tilingBox.GetY(),
-                                               tilingBox.GetWidth(), tilingBox.GetHeight());
-        const CGPoint clipOrigin = CGPointMake(clipBox.GetX(), clipBox.GetY());
-        const CGPoint hostOffset = CGPointMake(left_offset_, top_offset_);
-        const BackgroundSizeMode sizeMode = background.size_mode;
-        const bool needsIntrinsicSize = sizeMode != BackgroundSizeMode::kResolved;
-        const CGPoint position = CGPointMake(background.position_x, background.position_y);
-        void (^updateGeometry)(CGSize) = ^(CGSize imageSize) {
-          CALayer *target = weakImageLayer;
-          CAReplicatorLayer *horizontalLayer = weakHorizontal;
-          CAReplicatorLayer *verticalLayer = weakVertical;
-          if (!target || !horizontalLayer || !verticalLayer) {
-            return;
-          }
-          if (needsIntrinsicSize && (imageSize.width <= 0 || imageSize.height <= 0)) {
-            verticalLayer.hidden = YES;
-            return;
-          }
-          CGFloat width = fallbackRect.size.width;
-          CGFloat height = fallbackRect.size.height;
-          switch (sizeMode) {
-            case BackgroundSizeMode::kCover:
-            case BackgroundSizeMode::kContain: {
-              const CGFloat widthScale = width / imageSize.width;
-              const CGFloat heightScale = height / imageSize.height;
-              const CGFloat fitScale = sizeMode == BackgroundSizeMode::kCover
-                                           ? MAX(widthScale, heightScale)
-                                           : MIN(widthScale, heightScale);
-              width = imageSize.width * fitScale;
-              height = imageSize.height * fitScale;
-              break;
-            }
-            case BackgroundSizeMode::kAutoBoth:
-              width = imageSize.width;
-              height = imageSize.height;
-              break;
-            case BackgroundSizeMode::kAutoWidth:
-              width = height * imageSize.width / imageSize.height;
-              break;
-            case BackgroundSizeMode::kAutoHeight:
-              height = width * imageSize.height / imageSize.width;
-              break;
-            case BackgroundSizeMode::kResolved:
-              break;
-          }
-          CGPoint origin =
-              CGPointMake(fallbackRect.origin.x + (fallbackRect.size.width - width) * position.x,
-                          fallbackRect.origin.y + (fallbackRect.size.height - height) * position.y);
-          width = repeatX ? MAX(1, round(width * scale)) / scale : width;
-          height = repeatY ? MAX(1, round(height * scale)) / scale : height;
-          // Align in host drawing pixels, then convert to the clip's local coordinates.
-          auto firstTile = [scale](CGFloat origin, CGFloat clipStart, CGFloat size) {
-            const CGFloat pixelSize = round(size * scale);
-            const CGFloat clipPixel = floor(clipStart * scale);
-            CGFloat phase = fmod(clipPixel - round(origin * scale), pixelSize);
-            if (phase < 0) {
-              phase += pixelSize;
-            }
-            return (clipPixel - phase) / scale - clipStart;
-          };
-          CGFloat x = origin.x - clipOrigin.x;
-          CGFloat y = origin.y - clipOrigin.y;
-          horizontalLayer.instanceTransform = CATransform3DMakeTranslation(width, 0, 0);
-          verticalLayer.instanceTransform = CATransform3DMakeTranslation(0, height, 0);
-          if (repeatX) {
-            x = firstTile(origin.x + hostOffset.x, clipRect.origin.x, width);
-            horizontalLayer.instanceCount = ceil((clipRect.size.width - x) / width);
-          }
-          if (repeatY) {
-            y = firstTile(origin.y + hostOffset.y, clipRect.origin.y, height);
-            verticalLayer.instanceCount = ceil((clipRect.size.height - y) / height);
-          }
-          target.frame = CGRectMake(x, y, width, height);
-          verticalLayer.hidden = NO;
-        };
-        if (needsIntrinsicSize) {
-          [imageManager setLayerTarget:imageLayer imageSizeDidChange:updateGeometry];
-        } else {
-          updateGeometry(CGSizeZero);
-          [imageManager setLayerTarget:imageLayer];
-        }
-        // Replicate one image target so asynchronous updates reach every tile.
-        [horizontal addSublayer:imageLayer];
-        [vertical addSublayer:horizontal];
-        if (clipBox.HasRadius()) {
-          ApplyRoundedRectToLayer(clipBox, vertical);
-        }
-        vertical.masksToBounds = YES;
-        [self insertLayer:vertical forOp:op];
+        [self applyImageLayerItem:item
+                           reader:reader_
+                            boxes:box_array_
+                       leftOffset:left_offset_
+                        topOffset:top_offset_
+                           isMask:NO];
         break;
       }
       case DisplayListOpType::kBorder: {
@@ -941,22 +984,22 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
         }
         // Clear previous clip state to avoid state leakage when multiple kClipRect in same frame
         _rootOverflowMask = nil;
-        _view.layer.cornerRadius = 0;
-        _view.layer.masksToBounds = NO;
-        BOOL isFullView = CGRectEqualToRect(rect, _view.bounds);
+        contentView.layer.cornerRadius = 0;
+        contentView.layer.masksToBounds = NO;
+        BOOL isFullView = CGRectEqualToRect(rect, contentView.bounds);
 
         if (item.payload.clip_rect.has_radii) {
           if (isFullView && roundedRect.IsUniformRadius()) {
-            _view.layer.cornerRadius = roundedRect.GetRadiusXTopLeft();
-            _view.layer.masksToBounds = YES;
+            contentView.layer.cornerRadius = roundedRect.GetRadiusXTopLeft();
+            contentView.layer.masksToBounds = YES;
           } else {
-            _rootOverflowMask = CreateRoundedMaskLayer(_view.bounds, rect, roundedRect);
+            _rootOverflowMask = CreateRoundedMaskLayer(contentView.bounds, rect, roundedRect);
           }
         } else if (isFullView) {
-          _view.layer.masksToBounds = YES;
+          contentView.layer.masksToBounds = YES;
         } else {
           CAShapeLayer *maskLayer = [CAShapeLayer layer];
-          maskLayer.frame = _view.bounds;
+          maskLayer.frame = contentView.bounds;
           maskLayer.path = [UIBezierPath bezierPathWithRect:rect].CGPath;
           _rootOverflowMask = maskLayer;
         }
@@ -969,73 +1012,15 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
                                  item.payload.record_box.has_radii, item.payload.record_box.radii));
         break;
       }
-      case DisplayListOpType::kLinearGradient: {
-        const auto &g = item.payload.linear_gradient;
-        if (g.color_count > static_cast<uint32_t>(INT32_MAX) || g.tiling_index < 0 ||
-            static_cast<size_t>(g.tiling_index) >= box_array_.size() || g.clip_index < 0 ||
-            static_cast<size_t>(g.clip_index) >= box_array_.size()) {
-          break;
-        }
-        const auto &clipBox = box_array_[g.clip_index];
-        CGRect clipRect = OffsetBoxRect(clipBox, left_offset_, top_offset_);
-        if (CGRectIsEmpty(clipRect)) {
-          break;
-        }
-        GradientArrays arrays = ReadGradientArrays(reader_, item, g.color_count, g.stop_count);
-        LynxBackgroundLinearGradientDrawable *drawable =
-            [[LynxBackgroundLinearGradientDrawable alloc]
-                initWithArray:@[ @(g.angle), arrays.colors, arrays.stops ]];
-        CALayer *gradientLayer =
-            CreateGradientLayer(drawable, box_array_[g.tiling_index], clipBox, clipRect, g.repeat_x,
-                                g.repeat_y, left_offset_, top_offset_);
-        if (gradientLayer != nil && g.inner_clip_index_plus_one > 0) {
-          const auto &inner = box_array_[g.inner_clip_index_plus_one - 1];
-          gradientLayer.mask = CreateEvenOddRingShapeLayer(
-              CGRectMake(0, 0, clipBox.GetWidth(), clipBox.GetHeight()), clipBox, inner);
-        }
-        if (gradientLayer != nil) {
-          [self insertLayer:gradientLayer forOp:op];
-        }
-        break;
-      }
+      case DisplayListOpType::kLinearGradient:
       case DisplayListOpType::kConicGradient:
       case DisplayListOpType::kRadialGradient: {
-        bool conic = op == DisplayListOpType::kConicGradient;
-        const auto &g = conic ? item.payload.conic_gradient : item.payload.radial_gradient;
-        if (g.tiling_index < 0 || static_cast<size_t>(g.tiling_index) >= box_array_.size() ||
-            g.clip_index < 0 || static_cast<size_t>(g.clip_index) >= box_array_.size()) {
-          break;
-        }
-        const auto &clipBox = box_array_[g.clip_index];
-        CGRect clipRect = OffsetBoxRect(clipBox, left_offset_, top_offset_);
-        if (CGRectIsEmpty(clipRect)) {
-          break;
-        }
-        GradientArrays arrays = ReadGradientArrays(reader_, item, g.color_count, g.stop_count);
-        LynxBackgroundGradientDrawable *drawable;
-        if (conic) {
-          NSArray *center = @[
-            @(g.center_x), @(LynxPlatformLengthUnitNumber), @(g.center_y),
-            @(LynxPlatformLengthUnitNumber)
-          ];
-          drawable = [[LynxBackgroundConicGradientDrawable alloc]
-              initWithArray:@[ @(g.angle), center, arrays.colors, arrays.stops ]];
-        } else {
-          NSArray *shape = @[
-            @(LynxRadialGradientShapeEllipse), @(LynxRadialGradientSizeLength),
-            @(LynxRadialCenterTypePX), @(g.center_x), @(LynxRadialCenterTypePX), @(g.center_y), @0,
-            @0, @0, @0, @(g.radius_x), @(LynxPlatformLengthUnitNumber), @(g.radius_y),
-            @(LynxPlatformLengthUnitNumber)
-          ];
-          drawable = [[LynxBackgroundRadialGradientDrawable alloc]
-              initWithArray:@[ shape, arrays.colors, arrays.stops ]];
-        }
-        CALayer *gradientLayer =
-            CreateGradientLayer(drawable, box_array_[g.tiling_index], clipBox, clipRect, g.repeat_x,
-                                g.repeat_y, left_offset_, top_offset_);
-        if (gradientLayer != nil) {
-          [self insertLayer:gradientLayer forOp:op];
-        }
+        [self applyImageLayerItem:item
+                           reader:reader_
+                            boxes:box_array_
+                       leftOffset:left_offset_
+                        topOffset:top_offset_
+                           isMask:NO];
         break;
       }
       case DisplayListOpType::kBoxShadow: {
@@ -1057,6 +1042,308 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
       default:
         break;
     }
+  }
+}
+
+- (void)applyImageLayerItem:(const DisplayListItem &)item
+                     reader:(const DisplayListReader &)reader
+                      boxes:(const base::Vector<RoundedRectangle> &)boxes
+                 leftOffset:(float)leftOffset
+                  topOffset:(float)topOffset
+                     isMask:(BOOL)isMask {
+  const auto op = item.type;
+  switch (op) {
+    case DisplayListOpType::kBackgroundImage: {
+      const auto &background = item.payload.background_image;
+      if (background.tiling_index < 0 || background.clip_index < 0 ||
+          static_cast<size_t>(background.tiling_index) >= boxes.size() ||
+          static_cast<size_t>(background.clip_index) >= boxes.size()) {
+        break;
+      }
+      LynxImageManager *imageManager = [self imageManagerForID:background.image_id];
+      const auto &tilingBox = boxes[background.tiling_index];
+      const auto &clipBox = boxes[background.clip_index];
+      CGRect clipRect = OffsetBoxRect(clipBox, leftOffset, topOffset);
+      if (imageManager == nil || CGRectIsEmpty(clipRect) || tilingBox.GetWidth() <= 0 ||
+          tilingBox.GetHeight() <= 0) {
+        break;
+      }
+
+      const CGFloat scale = _view.window.screen.scale ?: _view.contentScaleFactor;
+      const bool repeatX = background.repeat_x == LynxBackgroundRepeatRepeat;
+      const bool repeatY = background.repeat_y == LynxBackgroundRepeatRepeat;
+      CAReplicatorLayer *horizontal = [CAReplicatorLayer layer];
+      CAReplicatorLayer *vertical = [CAReplicatorLayer layer];
+      horizontal.frame = CGRectMake(0, 0, clipRect.size.width, clipRect.size.height);
+      vertical.frame = clipRect;
+      CALayer *imageLayer = [CALayer layer];
+      __weak LynxFragmentMaskLayer *weakMask = isMask ? _maskLayer : nil;
+      __weak CALayer *weakImageLayer = imageLayer;
+      __weak CAReplicatorLayer *weakHorizontal = horizontal;
+      __weak CAReplicatorLayer *weakVertical = vertical;
+      // Capture geometry by value; the display list may change before loading completes.
+      const CGRect fallbackRect = CGRectMake(tilingBox.GetX(), tilingBox.GetY(),
+                                             tilingBox.GetWidth(), tilingBox.GetHeight());
+      const CGPoint clipOrigin = CGPointMake(clipBox.GetX(), clipBox.GetY());
+      const CGPoint hostOffset = CGPointMake(leftOffset, topOffset);
+      const BackgroundSizeMode sizeMode = background.size_mode;
+      const bool needsIntrinsicSize = sizeMode != BackgroundSizeMode::kResolved;
+      const CGPoint position = CGPointMake(background.position_x, background.position_y);
+      void (^updateGeometry)(CGSize) = ^(CGSize imageSize) {
+        CALayer *target = weakImageLayer;
+        [weakMask imageDidChange:target];
+        CAReplicatorLayer *horizontalLayer = weakHorizontal;
+        CAReplicatorLayer *verticalLayer = weakVertical;
+        if (!target || !horizontalLayer || !verticalLayer) {
+          return;
+        }
+        if (needsIntrinsicSize && (imageSize.width <= 0 || imageSize.height <= 0)) {
+          verticalLayer.hidden = YES;
+          return;
+        }
+        CGFloat width = fallbackRect.size.width;
+        CGFloat height = fallbackRect.size.height;
+        switch (sizeMode) {
+          case BackgroundSizeMode::kCover:
+          case BackgroundSizeMode::kContain: {
+            const CGFloat widthScale = width / imageSize.width;
+            const CGFloat heightScale = height / imageSize.height;
+            const CGFloat fitScale = sizeMode == BackgroundSizeMode::kCover
+                                         ? MAX(widthScale, heightScale)
+                                         : MIN(widthScale, heightScale);
+            width = imageSize.width * fitScale;
+            height = imageSize.height * fitScale;
+            break;
+          }
+          case BackgroundSizeMode::kAutoBoth:
+            width = imageSize.width;
+            height = imageSize.height;
+            break;
+          case BackgroundSizeMode::kAutoWidth:
+            width = height * imageSize.width / imageSize.height;
+            break;
+          case BackgroundSizeMode::kAutoHeight:
+            height = width * imageSize.height / imageSize.width;
+            break;
+          case BackgroundSizeMode::kResolved:
+            break;
+        }
+        CGPoint origin =
+            CGPointMake(fallbackRect.origin.x + (fallbackRect.size.width - width) * position.x,
+                        fallbackRect.origin.y + (fallbackRect.size.height - height) * position.y);
+        width = repeatX ? MAX(1, round(width * scale)) / scale : width;
+        height = repeatY ? MAX(1, round(height * scale)) / scale : height;
+        // Align in host drawing pixels, then convert to the clip's local coordinates.
+        auto firstTile = [scale](CGFloat origin, CGFloat clipStart, CGFloat size) {
+          const CGFloat pixelSize = round(size * scale);
+          const CGFloat clipPixel = floor(clipStart * scale);
+          CGFloat phase = fmod(clipPixel - round(origin * scale), pixelSize);
+          if (phase < 0) {
+            phase += pixelSize;
+          }
+          return (clipPixel - phase) / scale - clipStart;
+        };
+        CGFloat x = origin.x - clipOrigin.x;
+        CGFloat y = origin.y - clipOrigin.y;
+        horizontalLayer.instanceTransform = CATransform3DMakeTranslation(width, 0, 0);
+        verticalLayer.instanceTransform = CATransform3DMakeTranslation(0, height, 0);
+        if (repeatX) {
+          x = firstTile(origin.x + hostOffset.x, clipRect.origin.x, width);
+          horizontalLayer.instanceCount = ceil((clipRect.size.width - x) / width);
+        }
+        if (repeatY) {
+          y = firstTile(origin.y + hostOffset.y, clipRect.origin.y, height);
+          verticalLayer.instanceCount = ceil((clipRect.size.height - y) / height);
+        }
+        target.frame = CGRectMake(x, y, width, height);
+        verticalLayer.hidden = NO;
+      };
+      if (!needsIntrinsicSize) updateGeometry(CGSizeZero);
+      if (needsIntrinsicSize || isMask) {
+        [imageManager setLayerTarget:imageLayer imageSizeDidChange:updateGeometry];
+      } else {
+        [imageManager setLayerTarget:imageLayer];
+      }
+      // Replicate one image target so asynchronous updates reach every tile.
+      [horizontal addSublayer:imageLayer];
+      [vertical addSublayer:horizontal];
+      if (clipBox.HasRadius()) {
+        ApplyRoundedRectToLayer(clipBox, vertical);
+      }
+      vertical.masksToBounds = YES;
+      [self insertImageLayer:vertical forOp:op isMask:isMask];
+      break;
+    }
+    case DisplayListOpType::kLinearGradient: {
+      const auto &g = item.payload.linear_gradient;
+      if (g.color_count > static_cast<uint32_t>(INT32_MAX) || g.tiling_index < 0 ||
+          static_cast<size_t>(g.tiling_index) >= boxes.size() || g.clip_index < 0 ||
+          static_cast<size_t>(g.clip_index) >= boxes.size()) {
+        break;
+      }
+      const auto &clipBox = boxes[g.clip_index];
+      CGRect clipRect = OffsetBoxRect(clipBox, leftOffset, topOffset);
+      if (CGRectIsEmpty(clipRect)) {
+        break;
+      }
+      GradientArrays arrays = ReadGradientArrays(reader, item, g.color_count, g.stop_count);
+      LynxBackgroundLinearGradientDrawable *drawable = [[LynxBackgroundLinearGradientDrawable alloc]
+          initWithArray:@[ @(g.angle), arrays.colors, arrays.stops ]];
+      CALayer *gradientLayer =
+          CreateGradientLayer(drawable, boxes[g.tiling_index], clipBox, clipRect, g.repeat_x,
+                              g.repeat_y, leftOffset, topOffset);
+      if (gradientLayer != nil && g.inner_clip_index_plus_one > 0) {
+        const auto &inner = boxes[g.inner_clip_index_plus_one - 1];
+        gradientLayer.mask = CreateEvenOddRingShapeLayer(
+            CGRectMake(0, 0, clipBox.GetWidth(), clipBox.GetHeight()), clipBox, inner);
+      }
+      if (gradientLayer != nil) {
+        [self insertImageLayer:gradientLayer forOp:op isMask:isMask];
+      }
+      break;
+    }
+    case DisplayListOpType::kConicGradient:
+    case DisplayListOpType::kRadialGradient: {
+      bool conic = op == DisplayListOpType::kConicGradient;
+      const auto &g = conic ? item.payload.conic_gradient : item.payload.radial_gradient;
+      if (g.tiling_index < 0 || static_cast<size_t>(g.tiling_index) >= boxes.size() ||
+          g.clip_index < 0 || static_cast<size_t>(g.clip_index) >= boxes.size()) {
+        break;
+      }
+      const auto &clipBox = boxes[g.clip_index];
+      CGRect clipRect = OffsetBoxRect(clipBox, leftOffset, topOffset);
+      if (CGRectIsEmpty(clipRect)) {
+        break;
+      }
+      GradientArrays arrays = ReadGradientArrays(reader, item, g.color_count, g.stop_count);
+      LynxBackgroundGradientDrawable *drawable;
+      if (conic) {
+        NSArray *center = @[
+          @(g.center_x), @(LynxPlatformLengthUnitNumber), @(g.center_y),
+          @(LynxPlatformLengthUnitNumber)
+        ];
+        drawable = [[LynxBackgroundConicGradientDrawable alloc]
+            initWithArray:@[ @(g.angle), center, arrays.colors, arrays.stops ]];
+      } else {
+        NSArray *shape = @[
+          @(LynxRadialGradientShapeEllipse), @(LynxRadialGradientSizeLength),
+          @(LynxRadialCenterTypePX), @(g.center_x), @(LynxRadialCenterTypePX), @(g.center_y), @0,
+          @0, @0, @0, @(g.radius_x), @(LynxPlatformLengthUnitNumber), @(g.radius_y),
+          @(LynxPlatformLengthUnitNumber)
+        ];
+        drawable = [[LynxBackgroundRadialGradientDrawable alloc]
+            initWithArray:@[ shape, arrays.colors, arrays.stops ]];
+      }
+      CALayer *gradientLayer =
+          CreateGradientLayer(drawable, boxes[g.tiling_index], clipBox, clipRect, g.repeat_x,
+                              g.repeat_y, leftOffset, topOffset);
+      if (gradientLayer != nil) {
+        [self insertImageLayer:gradientLayer forOp:op isMask:isMask];
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+- (void)clearMask {
+  if (_maskLayer) {
+    [_maskLayer stopAnimating];
+    _view.layer.mask = nil;
+    _maskLayer = nil;
+  }
+  [self updateMaskContainer:NO];
+}
+
+- (void)applyMaskProperty:(const SubtreeProperty &)property fromList:(const DisplayList *)list {
+  if (_view == nil) {
+    return;
+  }
+  const DisplayList *maskList =
+      (property.data.mask.has_mask && list != nullptr) ? list->GetMaskDisplayList() : nullptr;
+  if (maskList == nullptr || maskList->GetContentItemsSize() == 0) {
+    [self clearMask];
+    return;
+  }
+  [self updateMaskContainer:YES];
+  base::Vector<RoundedRectangle> maskBoxes;
+  DisplayListReader maskReader(*maskList);
+  while (maskReader.HasNext()) {
+    const auto &item = maskReader.Next();
+    switch (item.type) {
+      case DisplayListOpType::kBeginMaskLayer:
+        [_maskLayer beginSource:item.payload.begin_mask_layer.composite];
+        break;
+      case DisplayListOpType::kRecordBox:
+        maskBoxes.emplace_back(
+            MakeRoundedRectangle(item.payload.record_box.x, item.payload.record_box.y,
+                                 item.payload.record_box.w, item.payload.record_box.h,
+                                 item.payload.record_box.has_radii, item.payload.record_box.radii));
+        break;
+      case DisplayListOpType::kBackgroundImage:
+      case DisplayListOpType::kLinearGradient:
+      case DisplayListOpType::kRadialGradient:
+      case DisplayListOpType::kConicGradient:
+        [self applyImageLayerItem:item
+                           reader:maskReader
+                            boxes:maskBoxes
+                       leftOffset:0
+                        topOffset:0
+                           isMask:YES];
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+- (UIView *)contentView {
+  return _maskedContentView ?: _view;
+}
+
+- (void)moveRendererChildrenFrom:(UIView *)from to:(UIView *)to {
+  for (UIView *child in from.subviews) {
+    LynxRenderer *renderer = [(id<LynxRendererHost>)child renderer];
+    if (from == _view && !renderer && !child.lynxSign &&
+        ![_previousImageViews containsObject:child]) {
+      // Keep native implementation details such as scroll indicators in place.
+      continue;
+    }
+    [to addSubview:child];
+    [renderer reattachHostDecorationLayers];
+  }
+}
+
+- (void)updateMaskContainer:(BOOL)masked {
+  if (!masked) {
+    if (_maskedContentView) {
+      [self moveRendererChildrenFrom:_maskedContentView to:_view];
+      [_maskedContentView removeFromSuperview];
+      _maskedContentView = nil;
+    }
+    return;
+  }
+  if (!_maskedContentView) {
+    _maskedContentView = [[LynxMaskedContentView alloc] initWithFrame:_view.bounds];
+    [self moveRendererChildrenFrom:_view to:_maskedContentView];
+    [_view insertSubview:_maskedContentView atIndex:0];
+  }
+  _maskedContentView.frame = _view.bounds;
+  _maskedContentView.bounds = _view.bounds;
+  [_maskLayer stopAnimating];
+  _maskLayer = [LynxFragmentMaskLayer layer];
+  _maskLayer.host = _view;
+  _maskLayer.contentsScale = _view.window.screen.scale ?: _view.contentScaleFactor;
+  _maskLayer.frame = _view.bounds;
+  _view.layer.mask = _maskLayer;
+}
+
+- (void)insertImageLayer:(CALayer *)layer forOp:(DisplayListOpType)op isMask:(BOOL)isMask {
+  if (isMask) {
+    [_maskLayer addSourceLayer:layer];
+  } else {
+    [self insertLayer:layer forOp:op];
   }
 }
 
@@ -1104,6 +1391,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 - (void)reset {
   [self resetContent];
   _ownerClip = nil;
+  [self clearMask];
 }
 
 - (void)resetContent {
@@ -1124,10 +1412,9 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
   scopes_.clear();
   // Clear previous clip state
   _rootOverflowMask = nil;
-  if (_view) {
-    _view.layer.cornerRadius = 0;
-    _view.layer.masksToBounds = NO;
-  }
+  CALayer *contentLayer = [self contentView].layer;
+  contentLayer.cornerRadius = 0;
+  contentLayer.masksToBounds = NO;
 
   [_contentImageViews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   [_contentImageViews removeAllObjects];
@@ -1145,7 +1432,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 }
 
 - (void)reattachHostDecorationLayers {
-  CALayer *hostLayer = _view.layer;
+  CALayer *hostLayer = [self contentView].layer;
   CALayer *superLayer = hostLayer.superlayer;
   if (superLayer == nil || _hostDecorationLayers.count == 0) {
     return;
@@ -1168,12 +1455,17 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
     return;
   }
 
-  CALayer *hostLayer = _view.layer;
-  float hostOpacity = hostLayer.opacity;
-  BOOL hostHidden = _view.hidden || hostLayer.hidden;
-
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
+  if (_maskLayer) {
+    // A scroll view moves its bounds origin, while the mask uses the viewport.
+    _maskedContentView.frame = _view.bounds;
+    _maskedContentView.bounds = _view.bounds;
+    _maskLayer.frame = _view.bounds;
+  }
+  CALayer *hostLayer = [self contentView].layer;
+  float hostOpacity = hostLayer.opacity;
+  BOOL hostHidden = hostLayer.hidden || (!_maskedContentView && _view.hidden);
 
   if (_rootOverflowMask != nil && [_view isKindOfClass:[UIScrollView class]]) {
     _rootOverflowMask.frame = hostLayer.bounds;
@@ -1275,7 +1567,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 }
 
 - (void)insertHostDecorationLayer:(CALayer *)layer {
-  CALayer *hostLayer = _view.layer;
+  CALayer *hostLayer = [self contentView].layer;
   CALayer *superLayer = hostLayer.superlayer;
   if (superLayer == nil) {
     [_hostDecorationLayers addObject:layer];

@@ -497,6 +497,74 @@ void DrawCenteredGradient(OH_Drawing_Canvas* canvas,
                gradient.repeat_x, gradient.repeat_y, density);
 }
 
+OH_Drawing_BlendMode MaskBlendMode(MaskComposite composite) {
+  switch (composite) {
+    case MaskComposite::kSubtract:
+      return BLEND_MODE_SRC_OUT;
+    case MaskComposite::kIntersect:
+      return BLEND_MODE_SRC_IN;
+    case MaskComposite::kExclude:
+      return BLEND_MODE_XOR;
+    default:
+      return BLEND_MODE_SRC_OVER;
+  }
+}
+
+template <typename DrawSource>
+void DrawMaskLayers(OH_Drawing_Canvas* canvas,
+                    const DisplayList& mask_display_list,
+                    DrawSource draw_source) {
+  if (mask_display_list.GetContentItemsSize() == 0) return;
+  // The overlay callback runs after all segments and native children. Apply
+  // the full alpha plane, including transparent gaps, to the isolated host.
+  auto* brush = OH_Drawing_BrushCreate();
+  OH_Drawing_BrushSetBlendMode(brush, BLEND_MODE_DST_IN);
+  OH_Drawing_CanvasSaveLayer(canvas, nullptr, brush);
+  std::vector<RoundedRectangle> mask_boxes;
+  DisplayListReader reader(mask_display_list);
+  bool layer_saved = false;
+  while (reader.HasNext()) {
+    const auto& item = reader.Next();
+    switch (item.type) {
+      case DisplayListOpType::kRecordBox:
+        mask_boxes.emplace_back(RecordBox(item));
+        break;
+      case DisplayListOpType::kBeginMaskLayer: {
+        const auto mode =
+            MaskBlendMode(item.payload.begin_mask_layer.composite);
+        // Add can draw directly. For other operators, include transparent gaps
+        // and missing images in the source before combining it with lower
+        // layers.
+        if (mode != BLEND_MODE_SRC_OVER) {
+          OH_Drawing_BrushSetBlendMode(brush, mode);
+          OH_Drawing_CanvasSaveLayer(canvas, nullptr, brush);
+          layer_saved = true;
+        }
+        break;
+      }
+      case DisplayListOpType::kEndMaskLayer:
+        if (layer_saved) {
+          OH_Drawing_CanvasRestore(canvas);
+          layer_saved = false;
+        }
+        break;
+      case DisplayListOpType::kBackgroundImage:
+      case DisplayListOpType::kLinearGradient:
+      case DisplayListOpType::kRadialGradient:
+      case DisplayListOpType::kConicGradient:
+        draw_source(item, reader, mask_boxes);
+        break;
+      default:
+        break;
+    }
+  }
+  if (layer_saved) {
+    OH_Drawing_CanvasRestore(canvas);
+  }
+  OH_Drawing_CanvasRestore(canvas);
+  OH_Drawing_BrushDestroy(brush);
+}
+
 base::Vector<DisplayListSegment> SegmentDisplayList(
     const DisplayList& display_list, std::vector<RoundedRectangle>& boxes) {
   boxes.clear();
@@ -707,21 +775,11 @@ void LynxDisplayListApplier::ProcessContentOperations(
         DrawBoxShadow(canvas, item, boxes_, density);
         break;
       case DisplayListOpType::kLinearGradient:
-        DrawLinearGradient(canvas, item, reader, boxes_, density);
-        break;
       case DisplayListOpType::kConicGradient:
       case DisplayListOpType::kRadialGradient:
-        DrawCenteredGradient(canvas, item, reader, boxes_, density);
+      case DisplayListOpType::kBackgroundImage:
+        DrawImageLayer(canvas, item, reader, boxes_, density);
         break;
-      case DisplayListOpType::kBackgroundImage: {
-        const auto& background = item.payload.background_image;
-        DrawBackgroundImage(canvas, background.image_id,
-                            background.tiling_index, background.clip_index,
-                            background.repeat_x, background.repeat_y,
-                            background.size_mode, background.position_x,
-                            background.position_y, density);
-        break;
-      }
       default:
         break;
     }
@@ -733,14 +791,54 @@ void LynxDisplayListApplier::ProcessContentOperations(
   OH_Drawing_CanvasRestore(canvas);
 }
 
+void LynxDisplayListApplier::DrawMask(const DisplayList& mask_display_list,
+                                      OH_Drawing_Canvas* canvas) {
+  if (!canvas || !context_) return;
+  auto context = context_->GetLynxContext();
+  if (!context) return;
+  const float density = context->ScaledDensity();
+  DrawMaskLayers(
+      canvas, mask_display_list,
+      [&](const DisplayListItem& source, const DisplayListReader& reader,
+          const std::vector<RoundedRectangle>& mask_boxes) {
+        DrawImageLayer(canvas, source, reader, mask_boxes, density);
+      });
+}
+
+void LynxDisplayListApplier::DrawImageLayer(
+    OH_Drawing_Canvas* canvas, const DisplayListItem& item,
+    const DisplayListReader& reader, const std::vector<RoundedRectangle>& boxes,
+    float density) {
+  switch (item.type) {
+    case DisplayListOpType::kLinearGradient:
+      DrawLinearGradient(canvas, item, reader, boxes, density);
+      break;
+    case DisplayListOpType::kConicGradient:
+    case DisplayListOpType::kRadialGradient:
+      DrawCenteredGradient(canvas, item, reader, boxes, density);
+      break;
+    case DisplayListOpType::kBackgroundImage: {
+      const auto& background = item.payload.background_image;
+      DrawBackgroundImage(canvas, background.image_id, background.tiling_index,
+                          background.clip_index, background.repeat_x,
+                          background.repeat_y, background.size_mode,
+                          background.position_x, background.position_y, boxes,
+                          density);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
 void LynxDisplayListApplier::DrawBackgroundImage(
     OH_Drawing_Canvas* canvas, int32_t image_id, int32_t tiling_index,
     int32_t clip_index, int32_t repeat_x, int32_t repeat_y,
     BackgroundSizeMode size_mode, float position_x, float position_y,
-    float density) {
+    const std::vector<RoundedRectangle>& boxes, float density) {
   if (tiling_index < 0 || clip_index < 0 ||
-      static_cast<size_t>(tiling_index) >= boxes_.size() ||
-      static_cast<size_t>(clip_index) >= boxes_.size() || density <= 0.f) {
+      static_cast<size_t>(tiling_index) >= boxes.size() ||
+      static_cast<size_t>(clip_index) >= boxes.size() || density <= 0.f) {
     return;
   }
   auto host = host_.lock();
@@ -751,7 +849,7 @@ void LynxDisplayListApplier::DrawBackgroundImage(
 
   // Bind before deferring an unloaded image so completion schedules a redraw.
   image_manager->SetTarget(host);
-  auto tiling_box = boxes_[tiling_index];
+  auto tiling_box = boxes[tiling_index];
   if (size_mode != BackgroundSizeMode::kResolved) {
     const float image_width = image_manager->GetImageWidth();
     const float image_height = image_manager->GetImageHeight();
@@ -793,10 +891,27 @@ void LynxDisplayListApplier::DrawBackgroundImage(
     tiling_box.SetWidth(width);
     tiling_box.SetHeight(height);
   }
-  const auto& clip_box = boxes_[clip_index];
+  const auto& clip_box = boxes[clip_index];
   if (tiling_box.GetWidth() <= 0.f || tiling_box.GetHeight() <= 0.f ||
       clip_box.GetWidth() <= 0.f || clip_box.GetHeight() <= 0.f) {
     return;
+  }
+  // A single source pixel is constant along that axis. Stretch it once
+  // instead of sending a PixelMap handle per tile to the render service,
+  // which can exceed the transaction limit for small repeating masks.
+  constexpr auto kRepeat =
+      static_cast<int32_t>(starlight::BackgroundRepeatType::kRepeat);
+  constexpr auto kNoRepeat =
+      static_cast<int32_t>(starlight::BackgroundRepeatType::kNoRepeat);
+  if (repeat_x == kRepeat && image_manager->GetImageWidth() == 1) {
+    tiling_box.SetX(clip_box.GetX());
+    tiling_box.SetWidth(clip_box.GetWidth());
+    repeat_x = kNoRepeat;
+  }
+  if (repeat_y == kRepeat && image_manager->GetImageHeight() == 1) {
+    tiling_box.SetY(clip_box.GetY());
+    tiling_box.SetHeight(clip_box.GetHeight());
+    repeat_y = kNoRepeat;
   }
   DrawTiled(canvas, tiling_box, clip_box, repeat_x, repeat_y, density,
             [&](float tile_width, float tile_height) {

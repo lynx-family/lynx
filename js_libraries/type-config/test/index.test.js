@@ -18,7 +18,7 @@ describe('type-config index', () => {
     expect(compilerOptionsKeys).toEqual([]);
   });
   it('should have correct configKeys', () => {
-    expect(configKeys.length).toBe(39);
+    expect(configKeys.length).toBe(40);
     expect(configKeys).toEqual([
       'alignMouseEventWithW3C',
       'disableLongpressAfterScroll',
@@ -50,6 +50,7 @@ describe('type-config index', () => {
       'enableSimultaneousTap',
       'enableTextOverflow',
       'enableTransformedTouchPosition',
+      'enableWebBackgroundAndMaskParsing',
       'fetchBundleInCurrentThread',
       'fontScaleEffectiveOnlyOnSp',
       'includeFontPadding',
