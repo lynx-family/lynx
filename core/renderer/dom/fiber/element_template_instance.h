@@ -4,6 +4,7 @@
 #ifndef CORE_RENDERER_DOM_FIBER_ELEMENT_TEMPLATE_INSTANCE_H_
 #define CORE_RENDERER_DOM_FIBER_ELEMENT_TEMPLATE_INSTANCE_H_
 
+#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <limits>
@@ -98,6 +99,7 @@ class ElementTemplateInstance
   }
   void SetTypedTag(const base::String& typed_tag);
   bool IsTypedTemplate() const { return !typed_tag_.empty(); }
+  bool IsListTemplate() const;
   // Typed-only attributes; compiled instances use attribute slots.
   virtual void SetAttributes(const lepus::Value& attributes);
   void SetAttributeSlots(const lepus::Value& attribute_slots);
@@ -229,9 +231,19 @@ class ElementTemplateInstance
    * Cross-instance reuse is currently unsupported if either logical subtree
    * contains a List ET.
    */
+  static bool CanTransferPhysicalTree(
+      const ElementTemplateInstance& before_instance,
+      const ElementTemplateInstance& after_instance,
+      const Element* expected_mount_parent);
   static bool HydrateImpl(ElementTemplateInstance& before_instance,
                           ElementTemplateInstance& after_instance);
+  static std::optional<SlotChildrenDiffResult>
+  ReconcileMaterializedSlotChildren(
+      const ElementSlotMountPoint* mount_point,
+      const base::Vector<fml::RefPtr<ElementTemplateInstance>>& before_children,
+      const base::Vector<fml::RefPtr<ElementTemplateInstance>>& after_children);
   bool ContainsListTemplate() const;
+  void CancelCreateElementTreeTask();
   void ResetMaterializedElements();
   void ResetOwnMaterializedElements();
 
@@ -256,6 +268,7 @@ class ElementTemplateInstance
   bool materialization_requested_{false};
   base::OnceTaskRefptr<GeneratedElementsResult> create_element_tree_task_{
       nullptr};
+  std::shared_ptr<std::atomic<bool>> create_element_tree_task_cancelled_;
   fml::RefPtr<Element> result_{nullptr};
   base::Vector<fml::RefPtr<Element>> attribute_slot_targets_;
   base::Vector<fml::RefPtr<Element>> event_attribute_slot_targets_;
